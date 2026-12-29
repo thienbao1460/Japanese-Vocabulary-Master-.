@@ -1,0 +1,6 @@
+{
+  "name": "Japanese Vocabulary Master – 日本語学習",
+  "description": "Nền tảng học tiếng Nhật Nhật – Việt hiện đại với flashcard phát âm, 8 dạng luyện tập, kiểm tra chấm điểm, ngữ pháp, AI Tutor và đồng bộ Firebase từ dữ liệu Excel thực tế.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

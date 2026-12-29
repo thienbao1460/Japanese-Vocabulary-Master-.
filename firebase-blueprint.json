@@ -1,0 +1,265 @@
+{
+  "entities": {
+    "PublicDeck": {
+      "title": "PublicDeck",
+      "description": "Publicly readable Excel vocabulary and grammar deck managed exclusively by the verified admin. Contains no PII.",
+      "type": "object",
+      "properties": {
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "sourceFileName": { "type": "string", "maxLength": 160 },
+        "vocabCount": { "type": "integer" },
+        "grammarCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["createdBy", "title", "vocabCount", "grammarCount", "createdAt", "updatedAt"]
+    },
+    "PublicVocabItem": {
+      "title": "PublicVocabItem",
+      "description": "Publicly readable Japanese-Vietnamese vocabulary entry managed exclusively by the verified admin. Contains no per-user progress or PII.",
+      "type": "object",
+      "properties": {
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kanji": { "type": "string", "maxLength": 120 },
+        "hiragana": { "type": "string", "maxLength": 160 },
+        "romaji": { "type": "string", "maxLength": 160 },
+        "meaning": { "type": "string", "maxLength": 400 },
+        "note": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "maxLength": 100 },
+        "rawIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["createdBy", "deckId", "meaning", "createdAt", "updatedAt"]
+    },
+    "PublicGrammarSection": {
+      "title": "PublicGrammarSection",
+      "description": "Publicly readable grammar rules, kana tables, or examples managed exclusively by the verified admin.",
+      "type": "object",
+      "properties": {
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sheetName": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "rawIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["createdBy", "deckId", "sheetName", "title", "category", "rawIndex", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private learner profile, XP, streak, daily goals, and UI theme preference.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 300 },
+        "xp": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "longestStreak": { "type": "integer" },
+        "lastStudyDate": { "type": "string", "maxLength": 12 },
+        "dailyWordGoal": { "type": "integer" },
+        "dailyXpGoal": { "type": "integer" },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "xp", "streakDays", "longestStreak", "dailyWordGoal", "dailyXpGoal", "theme", "createdAt", "updatedAt"]
+    },
+    "VocabProgress": {
+      "title": "VocabProgress",
+      "description": "Private per-user learning progress for a shared vocabulary entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vocabId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isMastered": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "reviewCount": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "wrongCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "vocabId", "isMastered", "isFavorite", "reviewCount", "correctCount", "wrongCount", "createdAt", "updatedAt"]
+    },
+    "VocabDeck": {
+      "title": "VocabDeck",
+      "description": "Legacy private metadata for an imported Excel vocabulary and grammar set.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "sourceFileName": { "type": "string", "maxLength": 160 },
+        "vocabCount": { "type": "integer" },
+        "grammarCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "vocabCount", "grammarCount", "createdAt", "updatedAt"]
+    },
+    "VocabItem": {
+      "title": "VocabItem",
+      "description": "Legacy private Japanese-Vietnamese vocabulary entry with learning progress.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kanji": { "type": "string", "maxLength": 120 },
+        "hiragana": { "type": "string", "maxLength": 160 },
+        "romaji": { "type": "string", "maxLength": 160 },
+        "meaning": { "type": "string", "maxLength": 400 },
+        "note": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "maxLength": 100 },
+        "rawIndex": { "type": "integer" },
+        "isMastered": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "reviewCount": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "wrongCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deckId", "meaning", "isMastered", "isFavorite", "reviewCount", "correctCount", "wrongCount", "createdAt", "updatedAt"]
+    },
+    "GrammarSection": {
+      "title": "GrammarSection",
+      "description": "Legacy private grammar rules, kana tables, or examples imported from Excel.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sheetName": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "rawIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deckId", "sheetName", "title", "category", "rawIndex", "createdAt"]
+    },
+    "QuizResult": {
+      "title": "QuizResult",
+      "description": "Immutable completed quiz record with score and wrong answers.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "difficulty": { "type": "string", "enum": ["basic", "intermediate", "advanced"] },
+        "totalQuestions": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "wrongCount": { "type": "integer" },
+        "score": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "timeLimitMinutes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deckId", "title", "difficulty", "totalQuestions", "correctCount", "wrongCount", "score", "durationSeconds", "timeLimitMinutes", "createdAt"]
+    },
+    "ActivityEvent": {
+      "title": "ActivityEvent",
+      "description": "Idempotent XP and learning history event keyed by dedupeKey.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dedupeKey": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["vocab_master", "vocab_review", "practice", "quiz", "import", "daily_goal"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "xpEarned": { "type": "integer" },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "dedupeKey", "type", "title", "xpEarned", "dateKey", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public leaderboard ranking row with zero PII. Auto-created by verified learners on sign-in and fully controllable by the verified admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 300 },
+        "grade": { "type": "integer" },
+        "xp": { "type": "integer" },
+        "level": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "masteredCount": { "type": "integer" },
+        "isHidden": { "type": "boolean" },
+        "isAdminManaged": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "xp", "level", "streakDays", "masteredCount", "isHidden", "isAdminManaged", "createdAt", "updatedAt"]
+    },
+    "UserPlatformSettings": {
+      "title": "UserPlatformSettings",
+      "description": "Private cross-device synced learning state (Kanji, Kana, THCS lessons & exercise history, SRS, bookmarks, achievements, settings, and study statistics) strictly isolated per authenticated UID.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schemaVersion": { "type": "integer" },
+        "clientUpdatedAt": { "type": "integer" },
+        "stateJson": { "type": "string", "minLength": 2, "maxLength": 450000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "schemaVersion", "clientUpdatedAt", "stateJson", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/publicDecks/{deckId}": {
+      "schema": { "$ref": "PublicDeck" },
+      "description": "Shared Excel deck catalog readable by all online visitors and writable only by verified admin."
+    },
+    "/publicVocab/{vocabId}": {
+      "schema": { "$ref": "PublicVocabItem" },
+      "description": "Shared Excel vocabulary items readable by all online visitors and writable only by verified admin."
+    },
+    "/publicGrammar/{grammarId}": {
+      "schema": { "$ref": "PublicGrammarSection" },
+      "description": "Shared Excel grammar tables and notes readable by all online visitors and writable only by verified admin."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private learner profile document owned strictly by userId."
+    },
+    "/users/{userId}/progress/{vocabId}": {
+      "schema": { "$ref": "VocabProgress" },
+      "description": "Private per-user learning progress per shared vocabId."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "UserPlatformSettings" },
+      "description": "Private per-user synced learning state and preferences owned strictly by userId."
+    },
+    "/users/{userId}/decks/{deckId}": {
+      "schema": { "$ref": "VocabDeck" },
+      "description": "Legacy private vocabulary decks owned by userId (for migration)."
+    },
+    "/users/{userId}/vocab/{vocabId}": {
+      "schema": { "$ref": "VocabItem" },
+      "description": "Legacy private vocabulary entries owned by userId (for migration)."
+    },
+    "/users/{userId}/grammar/{grammarId}": {
+      "schema": { "$ref": "GrammarSection" },
+      "description": "Legacy private grammar sections owned by userId (for migration)."
+    },
+    "/users/{userId}/quizzes/{quizId}": {
+      "schema": { "$ref": "QuizResult" },
+      "description": "Saved quiz history owned by userId."
+    },
+    "/users/{userId}/activity/{activityId}": {
+      "schema": { "$ref": "ActivityEvent" },
+      "description": "Idempotent XP ledger events owned by userId."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": { "$ref": "LeaderboardEntry" },
+      "description": "Public online leaderboard readable by all visitors; learners can auto-sync their own row unless locked by admin; admin can moderate visibility and notes only."
+    }
+  }
+}

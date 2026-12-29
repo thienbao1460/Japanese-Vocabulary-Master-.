@@ -1,0 +1,404 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'tnthienbao230715@gmail.com';
+    }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) { return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+
+    function isValidPublicDeck(data) {
+      return data.createdBy is string && isValidId(data.createdBy)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && (!('sourceFileName' in data) || (data.sourceFileName is string && data.sourceFileName.size() <= 160))
+        && data.vocabCount is int && data.vocabCount >= 0 && data.vocabCount <= 50000
+        && data.grammarCount is int && data.grammarCount >= 0 && data.grammarCount <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicVocab(data) {
+      return data.createdBy is string && isValidId(data.createdBy)
+        && data.deckId is string && isValidId(data.deckId)
+        && (!('kanji' in data) || (data.kanji is string && data.kanji.size() <= 120))
+        && (!('hiragana' in data) || (data.hiragana is string && data.hiragana.size() <= 160))
+        && (!('romaji' in data) || (data.romaji is string && data.romaji.size() <= 160))
+        && data.meaning is string && data.meaning.size() <= 400
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400))
+        && (!('category' in data) || (data.category is string && data.category.size() <= 100))
+        && (!('rawIndex' in data) || (data.rawIndex is int && data.rawIndex >= 0 && data.rawIndex <= 100000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicGrammar(data) {
+      return data.createdBy is string && isValidId(data.createdBy)
+        && data.deckId is string && isValidId(data.deckId)
+        && data.sheetName is string && data.sheetName.size() <= 80
+        && data.title is string && data.title.size() <= 160
+        && data.category is string && data.category.size() <= 80
+        && (!('headers' in data) || (data.headers is list && data.headers.size() <= 20 && (data.headers.size() == 0 || data.headers[0] is string)))
+        && (!('rowsSerialized' in data) || (data.rowsSerialized is list && data.rowsSerialized.size() <= 120 && (data.rowsSerialized.size() == 0 || data.rowsSerialized[0] is map)))
+        && (!('notes' in data) || (data.notes is list && data.notes.size() <= 30 && (data.notes.size() == 0 || data.notes[0] is string)))
+        && data.rawIndex is int && data.rawIndex >= 0 && data.rawIndex <= 100000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 300))
+        && data.xp is int && data.xp >= 0 && data.xp <= 10000000
+        && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000
+        && data.longestStreak is int && data.longestStreak >= 0 && data.longestStreak <= 10000
+        && (!('lastStudyDate' in data) || (data.lastStudyDate is string && data.lastStudyDate.size() <= 12))
+        && data.dailyWordGoal is int && data.dailyWordGoal >= 1 && data.dailyWordGoal <= 200
+        && data.dailyXpGoal is int && data.dailyXpGoal >= 10 && data.dailyXpGoal <= 2000
+        && data.theme is string && (data.theme == 'light' || data.theme == 'dark')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProgress(data, userId, vocabId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.vocabId is string && data.vocabId == vocabId && isValidId(data.vocabId)
+        && data.isMastered is bool
+        && data.isFavorite is bool
+        && data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000000
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 1000000
+        && data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 1000000
+        && (!('lastReviewedAt' in data) || data.lastReviewedAt == null || data.lastReviewedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeck(data, userId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && (!('sourceFileName' in data) || (data.sourceFileName is string && data.sourceFileName.size() <= 160))
+        && data.vocabCount is int && data.vocabCount >= 0 && data.vocabCount <= 50000
+        && data.grammarCount is int && data.grammarCount >= 0 && data.grammarCount <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVocab(data, userId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.deckId is string && isValidId(data.deckId)
+        && (!('kanji' in data) || (data.kanji is string && data.kanji.size() <= 120))
+        && (!('hiragana' in data) || (data.hiragana is string && data.hiragana.size() <= 160))
+        && (!('romaji' in data) || (data.romaji is string && data.romaji.size() <= 160))
+        && data.meaning is string && data.meaning.size() <= 400
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400))
+        && (!('category' in data) || (data.category is string && data.category.size() <= 100))
+        && (!('rawIndex' in data) || (data.rawIndex is int && data.rawIndex >= 0 && data.rawIndex <= 100000))
+        && data.isMastered is bool
+        && data.isFavorite is bool
+        && data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000000
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 1000000
+        && data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 1000000
+        && (!('lastReviewedAt' in data) || data.lastReviewedAt == null || data.lastReviewedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGrammar(data, userId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.deckId is string && isValidId(data.deckId)
+        && data.sheetName is string && data.sheetName.size() <= 80
+        && data.title is string && data.title.size() <= 160
+        && data.category is string && data.category.size() <= 80
+        && (!('headers' in data) || (data.headers is list && data.headers.size() <= 20 && (data.headers.size() == 0 || data.headers[0] is string)))
+        && (!('rowsSerialized' in data) || (data.rowsSerialized is list && data.rowsSerialized.size() <= 120 && (data.rowsSerialized.size() == 0 || data.rowsSerialized[0] is map)))
+        && (!('notes' in data) || (data.notes is list && data.notes.size() <= 30 && (data.notes.size() == 0 || data.notes[0] is string)))
+        && data.rawIndex is int && data.rawIndex >= 0 && data.rawIndex <= 100000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQuiz(data, userId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.deckId is string && isValidId(data.deckId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.difficulty is string && (data.difficulty == 'basic' || data.difficulty == 'intermediate' || data.difficulty == 'advanced')
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 5000
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.totalQuestions
+        && data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= data.totalQuestions
+        && data.score is int && data.score >= 0 && data.score <= 100
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400
+        && data.timeLimitMinutes is int && data.timeLimitMinutes >= 0 && data.timeLimitMinutes <= 300
+        && (!('wrongItems' in data) || (data.wrongItems is list && data.wrongItems.size() <= 40 && (data.wrongItems.size() == 0 || data.wrongItems[0] is map)))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivity(data, userId, activityId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.dedupeKey is string && data.dedupeKey == activityId && isValidId(data.dedupeKey)
+        && data.type is string && (
+          data.type == 'vocab_master' ||
+          data.type == 'vocab_review' ||
+          data.type == 'practice' ||
+          data.type == 'quiz' ||
+          data.type == 'import' ||
+          data.type == 'daily_goal'
+        )
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 500
+        && data.dateKey is string && data.dateKey.size() <= 12
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLeaderboard(data) {
+      return data.ownerId is string && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 300))
+        && data.xp is int && data.xp >= 0 && data.xp <= 10000000
+        && data.level is int && data.level >= 1 && data.level <= 1000
+        && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000
+        && data.masteredCount is int && data.masteredCount >= 0 && data.masteredCount <= 50000
+        && (!('grade' in data) || (data.grade is int && data.grade >= 6 && data.grade <= 9))
+        && data.isHidden is bool
+        && data.isAdminManaged is bool
+        && (!('note' in data) || (data.note is string && data.note.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10
+        && data.clientUpdatedAt is int && data.clientUpdatedAt >= 0 && data.clientUpdatedAt <= 9999999999999
+        && data.stateJson is string && data.stateJson.size() >= 2 && data.stateJson.size() <= 450000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Public Read / Admin-Write Shared Excel Catalog (Zero PII)
+    // =========================================================================
+    match /publicDecks/{deckId} {
+      allow get: if isValidId(deckId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(deckId)
+        && isValidPublicDeck(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().keys().hasAll(['createdBy', 'title', 'vocabCount', 'grammarCount', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['createdBy', 'title', 'description', 'sourceFileName', 'vocabCount', 'grammarCount', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(deckId)
+        && isValidPublicDeck(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'sourceFileName', 'vocabCount', 'grammarCount', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(deckId);
+    }
+
+    match /publicVocab/{vocabId} {
+      allow get: if isValidId(vocabId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(vocabId)
+        && isValidPublicVocab(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().keys().hasAll(['createdBy', 'deckId', 'meaning', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['createdBy', 'deckId', 'kanji', 'hiragana', 'romaji', 'meaning', 'note', 'category', 'rawIndex', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(vocabId)
+        && isValidPublicVocab(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().deckId == existing().deckId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['kanji', 'hiragana', 'romaji', 'meaning', 'note', 'category', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(vocabId);
+    }
+
+    match /publicGrammar/{grammarId} {
+      allow get: if isValidId(grammarId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(grammarId)
+        && isValidPublicGrammar(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().keys().hasAll(['createdBy', 'deckId', 'sheetName', 'title', 'category', 'rawIndex', 'createdAt'])
+        && incoming().keys().hasOnly(['createdBy', 'deckId', 'sheetName', 'title', 'category', 'headers', 'rowsSerialized', 'notes', 'rawIndex', 'createdAt'])
+        && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(grammarId);
+    }
+
+    // =========================================================================
+    // Public Online Leaderboard (Zero PII · Stats/Profile strictly owner-only · Admin moderation only)
+    // =========================================================================
+    match /leaderboard/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if true;
+      allow create: if isValidId(entryId)
+        && isValidLeaderboard(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['ownerId', 'displayName', 'xp', 'level', 'streakDays', 'masteredCount', 'isHidden', 'isAdminManaged', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'avatarUrl', 'grade', 'xp', 'level', 'streakDays', 'masteredCount', 'isHidden', 'isAdminManaged', 'note', 'createdAt', 'updatedAt'])
+        && isVerified()
+        && isOwner(entryId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().isHidden == false
+        && incoming().isAdminManaged == false
+        && (!('note' in incoming()) || incoming().note == '');
+      allow update: if isValidId(entryId)
+        && isValidLeaderboard(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isHidden', 'note', 'updatedAt'])
+          )
+          || (
+            isVerified()
+            && isOwner(entryId)
+            && existing().ownerId == request.auth.uid
+            && incoming().isHidden == existing().isHidden
+            && incoming().isAdminManaged == existing().isAdminManaged
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'grade', 'xp', 'level', 'streakDays', 'masteredCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    // =========================================================================
+    // Private Per-User Progress & Profile (Strict Owner Isolation)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().keys().hasAll(['ownerId', 'displayName', 'xp', 'streakDays', 'longestStreak', 'dailyWordGoal', 'dailyXpGoal', 'theme', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'avatarUrl', 'xp', 'streakDays', 'longestStreak', 'lastStudyDate', 'dailyWordGoal', 'dailyXpGoal', 'theme', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'xp', 'streakDays', 'longestStreak', 'lastStudyDate', 'dailyWordGoal', 'dailyXpGoal', 'theme', 'updatedAt']);
+
+      match /progress/{vocabId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(vocabId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId)
+          && isValidProgress(incoming(), userId, vocabId)
+          && incoming().keys().hasAll(['ownerId', 'vocabId', 'isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'vocabId', 'isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'lastReviewedAt', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId)
+          && isValidProgress(incoming(), userId, vocabId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().vocabId == existing().vocabId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'lastReviewedAt', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId);
+      }
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(settingId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(settingId)
+          && isValidUserSettings(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'schemaVersion', 'clientUpdatedAt', 'stateJson', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'schemaVersion', 'clientUpdatedAt', 'stateJson', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(settingId)
+          && isValidUserSettings(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'clientUpdatedAt', 'stateJson', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(settingId);
+      }
+
+      match /decks/{deckId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(deckId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(deckId)
+          && isValidDeck(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'title', 'vocabCount', 'grammarCount', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'title', 'description', 'sourceFileName', 'vocabCount', 'grammarCount', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(deckId)
+          && isValidDeck(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'sourceFileName', 'vocabCount', 'grammarCount', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(deckId);
+      }
+
+      match /vocab/{vocabId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(vocabId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId)
+          && isValidVocab(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'deckId', 'meaning', 'isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'deckId', 'kanji', 'hiragana', 'romaji', 'meaning', 'note', 'category', 'rawIndex', 'isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'lastReviewedAt', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId)
+          && isValidVocab(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().deckId == existing().deckId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['kanji', 'hiragana', 'romaji', 'meaning', 'note', 'category', 'isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'lastReviewedAt', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId);
+      }
+
+      match /grammar/{grammarId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(grammarId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(grammarId)
+          && isValidGrammar(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'deckId', 'sheetName', 'title', 'category', 'rawIndex', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'deckId', 'sheetName', 'title', 'category', 'headers', 'rowsSerialized', 'notes', 'rawIndex', 'createdAt'])
+          && incoming().createdAt == request.time;
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(grammarId);
+      }
+
+      match /quizzes/{quizId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(quizId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(quizId)
+          && isValidQuiz(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'deckId', 'title', 'difficulty', 'totalQuestions', 'correctCount', 'wrongCount', 'score', 'durationSeconds', 'timeLimitMinutes', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'deckId', 'title', 'difficulty', 'totalQuestions', 'correctCount', 'wrongCount', 'score', 'durationSeconds', 'timeLimitMinutes', 'wrongItems', 'createdAt'])
+          && incoming().createdAt == request.time;
+      }
+
+      match /activity/{activityId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(activityId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(activityId)
+          && isValidActivity(incoming(), userId, activityId)
+          && incoming().keys().hasAll(['ownerId', 'dedupeKey', 'type', 'title', 'xpEarned', 'dateKey', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'dedupeKey', 'type', 'title', 'xpEarned', 'dateKey', 'createdAt'])
+          && incoming().createdAt == request.time;
+      }
+    }
+  }
+}

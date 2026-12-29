@@ -1,0 +1,263 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  /* Default: Sakura & Beni (Japanese Red, Washi White, Sumi Black, Soft Pastel) */
+  :root,
+  [data-theme="sakura"] {
+    --canvas: #faf7f5;
+    --surface: #ffffff;
+    --surface-muted: #f4eeec;
+    --border-subtle: #e9dedb;
+    --text-primary: #1a1617;
+    --text-secondary: #5f5355;
+    --accent: #c8372d;
+    --accent-hover: #a82b22;
+    --accent-soft: #fceceb;
+    --accent-text: #ffffff;
+    --accent-secondary: #3b5998;
+    --accent-secondary-soft: #eef2fb;
+    --mesh-1: rgba(244, 182, 188, 0.22);
+    --mesh-2: rgba(200, 55, 45, 0.08);
+    --mesh-3: rgba(226, 209, 195, 0.24);
+  }
+
+  .dark[data-theme="sakura"],
+  .dark {
+    --canvas: #121011;
+    --surface: #1b1718;
+    --surface-muted: #241f21;
+    --border-subtle: #332c2e;
+    --text-primary: #f6f2f1;
+    --text-secondary: #b7a9ab;
+    --accent: #e45d52;
+    --accent-hover: #f06e63;
+    --accent-soft: #361d1c;
+    --accent-text: #ffffff;
+    --accent-secondary: #7ea6e0;
+    --accent-secondary-soft: #1a2436;
+    --mesh-1: rgba(200, 55, 45, 0.14);
+    --mesh-2: rgba(244, 182, 188, 0.07);
+    --mesh-3: rgba(120, 90, 95, 0.10);
+  }
+
+  /* Aizome Indigo (Deep Japanese Indigo & Sky) */
+  [data-theme="indigo"] {
+    --canvas: #f5f7fb;
+    --surface: #ffffff;
+    --surface-muted: #ebf0f8;
+    --border-subtle: #dbe3f0;
+    --text-primary: #141926;
+    --text-secondary: #515b70;
+    --accent: #274c8c;
+    --accent-hover: #1e3b70;
+    --accent-soft: #e8eef9;
+    --accent-text: #ffffff;
+    --accent-secondary: #c8372d;
+    --accent-secondary-soft: #fceceb;
+    --mesh-1: rgba(96, 136, 214, 0.18);
+    --mesh-2: rgba(125, 194, 240, 0.16);
+    --mesh-3: rgba(244, 194, 194, 0.12);
+  }
+
+  .dark[data-theme="indigo"] {
+    --canvas: #0e121a;
+    --surface: #161c28;
+    --surface-muted: #1e2636;
+    --border-subtle: #2a354a;
+    --text-primary: #eff3fa;
+    --text-secondary: #9ba8c2;
+    --accent: #6c96e6;
+    --accent-hover: #82a8ee;
+    --accent-soft: #1a263d;
+    --accent-text: #0f172a;
+    --accent-secondary: #e45d52;
+    --accent-secondary-soft: #361d1c;
+    --mesh-1: rgba(59, 102, 184, 0.16);
+    --mesh-2: rgba(56, 189, 248, 0.09);
+    --mesh-3: rgba(200, 55, 45, 0.06);
+  }
+
+  /* Matcha Washi (Ceremonial Green & Warm Paper) */
+  [data-theme="matcha"] {
+    --canvas: #f6f8f4;
+    --surface: #ffffff;
+    --surface-muted: #edf1e9;
+    --border-subtle: #dce3d5;
+    --text-primary: #171d15;
+    --text-secondary: #535e4e;
+    --accent: #3d6e47;
+    --accent-hover: #2f5738;
+    --accent-soft: #e8f2ea;
+    --accent-text: #ffffff;
+    --accent-secondary: #b85d3b;
+    --accent-secondary-soft: #f8ece6;
+    --mesh-1: rgba(134, 179, 134, 0.20);
+    --mesh-2: rgba(235, 224, 198, 0.22);
+    --mesh-3: rgba(184, 93, 59, 0.08);
+  }
+
+  .dark[data-theme="matcha"] {
+    --canvas: #101410;
+    --surface: #171d17;
+    --surface-muted: #202820;
+    --border-subtle: #2d382d;
+    --text-primary: #eff5ed;
+    --text-secondary: #a2b29e;
+    --accent: #6fb27b;
+    --accent-hover: #83c28e;
+    --accent-soft: #1b2d1e;
+    --accent-text: #0f1c11;
+    --accent-secondary: #d98262;
+    --accent-secondary-soft: #30201a;
+    --mesh-1: rgba(74, 130, 82, 0.14);
+    --mesh-2: rgba(190, 175, 135, 0.08);
+    --mesh-3: rgba(217, 130, 98, 0.06);
+  }
+
+  /* Fuji Violet (Original Soft Purple & Sky) */
+  [data-theme="fuji"] {
+    --canvas: #f5f7ff;
+    --surface: #ffffff;
+    --surface-muted: #f0f2fc;
+    --border-subtle: #e4e7f5;
+    --text-primary: #181a2a;
+    --text-secondary: #565b75;
+    --accent: #6d4ff0;
+    --accent-hover: #5b3cd9;
+    --accent-soft: #efeaff;
+    --accent-text: #ffffff;
+    --accent-secondary: #0ea5e9;
+    --accent-secondary-soft: #e0f2fe;
+    --mesh-1: rgba(167, 139, 250, 0.16);
+    --mesh-2: rgba(125, 211, 252, 0.18);
+    --mesh-3: rgba(196, 181, 253, 0.12);
+  }
+
+  .dark[data-theme="fuji"] {
+    --canvas: #0f111a;
+    --surface: #171a26;
+    --surface-muted: #1f2333;
+    --border-subtle: #2b3045;
+    --text-primary: #f1f3fb;
+    --text-secondary: #a1a8c4;
+    --accent: #9b82ff;
+    --accent-hover: #8b6eff;
+    --accent-soft: #262045;
+    --accent-text: #111320;
+    --accent-secondary: #38bdf8;
+    --accent-secondary-soft: #13283d;
+    --mesh-1: rgba(124, 92, 252, 0.14);
+    --mesh-2: rgba(56, 189, 248, 0.10);
+    --mesh-3: rgba(139, 92, 246, 0.08);
+  }
+
+  html {
+    font-family: 'DM Sans', 'Noto Sans JP', system-ui, -apple-system, sans-serif;
+    background-color: var(--canvas);
+    color: var(--text-primary);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans JP', system-ui, sans-serif;
+  }
+
+  .font-jp {
+    font-family: 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic', sans-serif;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-btn-primary {
+  background-color: var(--accent);
+  color: var(--accent-text);
+}
+.theme-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.theme-accent-text {
+  color: var(--accent);
+}
+
+.theme-accent-soft {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.theme-surface {
+  background-color: var(--surface);
+  border-color: var(--border-subtle);
+}
+
+.glass-surface {
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.app-bg-mesh {
+  background-color: var(--canvas);
+  background-image:
+    radial-gradient(at 0% 0%, var(--mesh-1) 0px, transparent 48%),
+    radial-gradient(at 100% 0%, var(--mesh-2) 0px, transparent 45%),
+    radial-gradient(at 50% 100%, var(--mesh-3) 0px, transparent 52%);
+}
+
+.flashcard-scene {
+  perspective: 1200px;
+}
+
+.flashcard-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-style: preserve-3d;
+}
+
+.flashcard-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flashcard-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flashcard-back {
+  transform: rotateY(180deg);
+}
+
+/* Custom thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flashcard-inner {
+    transition-duration: 0.05s;
+  }
+}

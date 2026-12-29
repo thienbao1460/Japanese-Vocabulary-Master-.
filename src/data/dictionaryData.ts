@@ -1,0 +1,148 @@
+import { DictionaryEntry } from '../types';
+
+export const CORE_DICTIONARY: DictionaryEntry[] = [
+  {
+    id: 'd_nihongo', word: '日本語', reading: 'にほんご', romaji: 'nihongo',
+    meaningVi: 'Tiếng Nhật', meaningEn: 'Japanese language', partOfSpeech: 'Danh từ', jlpt: 'N5',
+    exampleJp: '毎日日本語を勉強しています。', exampleVi: 'Tôi học tiếng Nhật mỗi ngày.',
+    related: ['日本', '日本人', '英語'], source: 'builtin',
+  },
+  {
+    id: 'd_gakusei', word: '学生', reading: 'がくせい', romaji: 'gakusei',
+    meaningVi: 'Học sinh, sinh viên', meaningEn: 'Student', partOfSpeech: 'Danh từ', jlpt: 'N5',
+    exampleJp: '私は中学生の学生です。', exampleVi: 'Tôi là học sinh cấp 2.',
+    related: ['学校', '大学', '先生'], source: 'builtin',
+  },
+  {
+    id: 'd_sensei', word: '先生', reading: 'せんせい', romaji: 'sensei',
+    meaningVi: 'Giáo viên, thầy cô', meaningEn: 'Teacher', partOfSpeech: 'Danh từ', jlpt: 'N5',
+    exampleJp: '先生はとても親切です。', exampleVi: 'Thầy/cô giáo rất tốt bụng.',
+    related: ['学生', '教室', '授業'], source: 'builtin',
+  },
+  {
+    id: 'd_gakkou', word: '学校', reading: 'がっこう', romaji: 'gakkou',
+    meaningVi: 'Trường học', meaningEn: 'School', partOfSpeech: 'Danh từ', jlpt: 'N5',
+    exampleJp: '歩いて学校へ行きます。', exampleVi: 'Tôi đi bộ đến trường.',
+    related: ['中学校', '高校', '大学'], source: 'builtin',
+  },
+  {
+    id: 'd_benkyou', word: '勉強', reading: 'べんきょう', romaji: 'benkyou',
+    meaningVi: 'Học tập', meaningEn: 'Study', partOfSpeech: 'Danh từ / Động từ nhóm 3', jlpt: 'N5',
+    exampleJp: '図書館で勉強しましょう。', exampleVi: 'Cùng học bài ở thư viện nhé.',
+    synonyms: ['学習'], related: ['復習', '予習', '試験'], source: 'builtin',
+  },
+  {
+    id: 'd_tomodachi', word: '友達', reading: 'ともだち', romaji: 'tomodachi',
+    meaningVi: 'Bạn bè', meaningEn: 'Friend', partOfSpeech: 'Danh từ', jlpt: 'N5',
+    exampleJp: '友達と映画を見ました。', exampleVi: 'Tôi đã đi xem phim cùng bạn.',
+    synonyms: ['友人'], source: 'builtin',
+  },
+  {
+    id: 'd_arigatou', word: 'ありがとう', reading: 'ありがとう', romaji: 'arigatou',
+    meaningVi: 'Cảm ơn', meaningEn: 'Thank you', partOfSpeech: 'Thán từ', jlpt: 'N5',
+    exampleJp: '教えてくれてありがとうございます。', exampleVi: 'Cảm ơn bạn đã chỉ giúp tôi.',
+    related: ['感謝', 'すみません'], source: 'builtin',
+  },
+  {
+    id: 'd_taberu', word: '食べる', reading: 'たべる', romaji: 'taberu',
+    meaningVi: 'Ăn', meaningEn: 'To eat', partOfSpeech: 'Động từ nhóm 2', jlpt: 'N5',
+    exampleJp: '朝ご飯を食べましたか。', exampleVi: 'Bạn đã ăn sáng chưa?',
+    related: ['飲む', '食事', '料理'], source: 'builtin',
+  },
+  {
+    id: 'd_nomu', word: '飲む', reading: 'のむ', romaji: 'nomu',
+    meaningVi: 'Uống', meaningEn: 'To drink', partOfSpeech: 'Động từ nhóm 1', jlpt: 'N5',
+    exampleJp: '水を一杯飲みます。', exampleVi: 'Tôi uống một cốc nước.',
+    related: ['食べる', 'お茶', '水'], source: 'builtin',
+  },
+  {
+    id: 'd_iku', word: '行く', reading: 'いく', romaji: 'iku',
+    meaningVi: 'Đi', meaningEn: 'To go', partOfSpeech: 'Động từ nhóm 1', jlpt: 'N5',
+    exampleJp: '来年、日本へ行きたいです。', exampleVi: 'Năm sau tôi muốn đi Nhật Bản.',
+    antonyms: ['来る', '帰る'], source: 'builtin',
+  },
+  {
+    id: 'd_oishii', word: '美味しい', reading: 'おいしい', romaji: 'oishii',
+    meaningVi: 'Ngon miệng', meaningEn: 'Delicious', partOfSpeech: 'Tính từ い', jlpt: 'N5',
+    exampleJp: 'このラーメンはとても美味しいです。', exampleVi: 'Món ramen này rất ngon.',
+    synonyms: ['うまい'], antonyms: ['まずい'], source: 'builtin',
+  },
+  {
+    id: 'd_sakura', word: '桜', reading: 'さくら', romaji: 'sakura',
+    meaningVi: 'Hoa anh đào', meaningEn: 'Cherry blossom', partOfSpeech: 'Danh từ', jlpt: 'N5',
+    exampleJp: '春に桜が咲きます。', exampleVi: 'Mùa xuân hoa anh đào nở.',
+    related: ['花見', '春'], source: 'builtin',
+  },
+  {
+    id: 'd_doryoku', word: '努力', reading: 'どりょく', romaji: 'doryoku',
+    meaningVi: 'Nỗ lực, cố gắng', meaningEn: 'Effort', partOfSpeech: 'Danh từ / Động từ nhóm 3', jlpt: 'N3',
+    exampleJp: '努力すれば必ず夢は叶います。', exampleVi: 'Nếu nỗ lực nhất định ước mơ sẽ thành hiện thực.',
+    synonyms: ['頑張る'], related: ['目標', '成功'], source: 'builtin',
+  },
+  {
+    id: 'd_mokuhyou', word: '目標', reading: 'もくひょう', romaji: 'mokuhyou',
+    meaningVi: 'Mục tiêu', meaningEn: 'Goal, target', partOfSpeech: 'Danh từ', jlpt: 'N3',
+    exampleJp: '今年の目標はN3合格です。', exampleVi: 'Mục tiêu năm nay là đỗ N3.',
+    synonyms: ['目的'], related: ['計画', '達成'], source: 'builtin',
+  },
+  {
+    id: 'd_kibun', word: '気分', reading: 'きぶん', romaji: 'kibun',
+    meaningVi: 'Tâm trạng, cảm giác', meaningEn: 'Mood, feeling', partOfSpeech: 'Danh từ', jlpt: 'N4',
+    exampleJp: '今日は気分がとてもいいです。', exampleVi: 'Hôm nay tâm trạng tôi rất tốt.',
+    synonyms: ['気持ち'], source: 'builtin',
+  },
+  {
+    id: 'd_yakusoku', word: '約束', reading: 'やくそく', romaji: 'yakusoku',
+    meaningVi: 'Lời hứa, cuộc hẹn', meaningEn: 'Promise, appointment', partOfSpeech: 'Danh từ / Động từ nhóm 3', jlpt: 'N4',
+    exampleJp: '時間を守る約束をしました。', exampleVi: 'Tôi đã hứa sẽ giữ đúng giờ.',
+    related: ['予定', '守る'], source: 'builtin',
+  },
+  {
+    id: 'd_keiken', word: '経験', reading: 'けいけん', romaji: 'keiken',
+    meaningVi: 'Kinh nghiệm', meaningEn: 'Experience', partOfSpeech: 'Danh từ / Động từ nhóm 3', jlpt: 'N4',
+    exampleJp: '日本での生活はとてもいい経験でした。', exampleVi: 'Cuộc sống ở Nhật là một trải nghiệm rất tuyệt.',
+    related: ['体験', '練習'], source: 'builtin',
+  },
+  {
+    id: 'd_shukudai', word: '宿題', reading: 'しゅくだい', romaji: 'shukudai',
+    meaningVi: 'Bài tập về nhà', meaningEn: 'Homework', partOfSpeech: 'Danh từ', jlpt: 'N5',
+    exampleJp: '今夜、宿題を終わらせます。', exampleVi: 'Tối nay tôi sẽ làm xong bài tập về nhà.',
+    related: ['勉強', 'テスト'], source: 'builtin',
+  },
+  {
+    id: 'd_toshokan', word: '図書館', reading: 'としょかん', romaji: 'toshokan',
+    meaningVi: 'Thư viện', meaningEn: 'Library', partOfSpeech: 'Danh từ', jlpt: 'N5',
+    exampleJp: '図書館で本を借りました。', exampleVi: 'Tôi đã mượn sách ở thư viện.',
+    related: ['本', '読む', '借りる'], source: 'builtin',
+  },
+  {
+    id: 'd_ganbaru', word: '頑張る', reading: 'がんばる', romaji: 'ganbaru',
+    meaningVi: 'Cố gắng hết sức', meaningEn: 'To do one’s best', partOfSpeech: 'Động từ nhóm 1', jlpt: 'N4',
+    exampleJp: 'テストを頑張ってください！', exampleVi: 'Hãy cố gắng hết sức cho bài kiểm tra nhé!',
+    synonyms: ['努力する'], source: 'builtin',
+  },
+  {
+    id: 'd_tassei', word: '達成', reading: 'たっせい', romaji: 'tassei',
+    meaningVi: 'Đạt được, hoàn thành', meaningEn: 'Achievement', partOfSpeech: 'Danh từ / Động từ nhóm 3', jlpt: 'N2',
+    exampleJp: '目標を達成して嬉しいです。', exampleVi: 'Tôi rất vui vì đã đạt được mục tiêu.',
+    related: ['目標', '成功'], source: 'builtin',
+  },
+  {
+    id: 'd_kyoumi', word: '興味', reading: 'きょうみ', romaji: 'kyoumi',
+    meaningVi: 'Hứng thú, quan tâm', meaningEn: 'Interest', partOfSpeech: 'Danh từ', jlpt: 'N4',
+    exampleJp: '日本の文化に興味があります。', exampleVi: 'Tôi có hứng thú với văn hóa Nhật Bản.',
+    related: ['関心', '趣味'], source: 'builtin',
+  },
+  {
+    id: 'd_shumi', word: '趣味', reading: 'しゅみ', romaji: 'shumi',
+    meaningVi: 'Sở thích', meaningEn: 'Hobby', partOfSpeech: 'Danh từ', jlpt: 'N4',
+    exampleJp: '私の趣味は音楽を聴くことです。', exampleVi: 'Sở thích của tôi là nghe nhạc.',
+    related: ['興味', '楽しい'], source: 'builtin',
+  },
+  {
+    id: 'd_fukushuu', word: '復習', reading: 'ふくしゅう', romaji: 'fukushuu',
+    meaningVi: 'Ôn tập bài cũ', meaningEn: 'Review', partOfSpeech: 'Danh từ / Động từ nhóm 3', jlpt: 'N4',
+    exampleJp: '毎日少し復習すると忘れません。', exampleVi: 'Mỗi ngày ôn một chút sẽ không bị quên.',
+    antonyms: ['予習'], related: ['勉強'], source: 'builtin',
+  },
+];
