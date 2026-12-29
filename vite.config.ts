@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    base: '/Japanese-Vocabulary-Master-/',
+    base: '/Japanese-Vocabulary-Master-./',
     plugins: [
       react(),
       tailwindcss(),
