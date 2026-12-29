@@ -25,6 +25,17 @@ export type JlptLevel = 'N5' | 'N4' | 'N3' | 'N2' | 'N1';
 
 export type ThcsGrade = 6 | 7 | 8 | 9;
 
+export interface AppUser {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+  username: string | null;
+  role: 'student' | 'admin';
+  emailVerified: boolean;
+  provider?: string;
+}
+
 export interface CustomAppearance {
   customBgColor: string | null;
   wallpaperPreset: string | null;

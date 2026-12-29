@@ -1,0 +1,348 @@
+import { Session, User as SupabaseUser } from '@supabase/supabase-js';
+import { AppUser } from '../types';
+import {
+  ADMIN_EMAIL,
+  formatSupabaseAuthError,
+  getAuthRedirectUrl,
+  isValidEmail,
+  isValidUsername,
+  setRememberMePreference,
+  supabase,
+  SUPABASE_ANON_KEY,
+  SUPABASE_URL,
+} from './supabase';
+
+export function mapSupabaseUserToAppUser(
+  u: SupabaseUser | null,
+  profileRow?: {
+    full_name?: string | null;
+    username?: string | null;
+    avatar_url?: string | null;
+    role?: string | null;
+  } | null
+): AppUser | null {
+  if (!u) return null;
+  const email = u.email ?? null;
+  const emailVerified = Boolean(u.email_confirmed_at);
+  const role: 'student' | 'admin' =
+    profileRow?.role === 'admin' ||
+    (emailVerified && email && email.toLowerCase() === ADMIN_EMAIL)
+      ? 'admin'
+      : 'student';
+
+  const meta = (u.user_metadata ?? {}) as Record<string, unknown>;
+  const displayName =
+    (typeof profileRow?.full_name === 'string' && profileRow.full_name.trim()) ||
+    (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
+    (typeof meta.name === 'string' && meta.name.trim()) ||
+    (email ? email.split('@')[0] : 'Học viên THCS Bình Thắng');
+
+  const photoURL =
+    (typeof profileRow?.avatar_url === 'string' && profileRow.avatar_url.trim()) ||
+    (typeof meta.avatar_url === 'string' && meta.avatar_url.trim()) ||
+    (typeof meta.picture === 'string' && meta.picture.trim()) ||
+    null;
+
+  const username =
+    (typeof profileRow?.username === 'string' && profileRow.username.trim()) ||
+    (typeof meta.username === 'string' && meta.username.trim()) ||
+    null;
+
+  return {
+    uid: u.id,
+    email,
+    displayName,
+    photoURL,
+    username,
+    role,
+    emailVerified,
+    provider: u.app_metadata?.provider ?? 'email',
+  };
+}
+
+export async function fetchAppUserWithProfile(sessionUser: SupabaseUser | null): Promise<AppUser | null> {
+  if (!sessionUser || !supabase) return mapSupabaseUserToAppUser(sessionUser);
+  try {
+    const { data } = await supabase
+      .from('profiles')
+      .select('full_name, username, avatar_url, role')
+      .eq('id', sessionUser.id)
+      .maybeSingle();
+    return mapSupabaseUserToAppUser(sessionUser, data);
+  } catch {
+    return mapSupabaseUserToAppUser(sessionUser);
+  }
+}
+
+export async function checkUsernameAvailable(
+  username: string
+): Promise<{ available: boolean; reason?: string }> {
+  const clean = username.trim().toLowerCase();
+  if (!isValidUsername(clean)) {
+    return {
+      available: false,
+      reason: 'Tên tài khoản gồm 3–30 ký tự: chữ thường không dấu, số, dấu . _ -',
+    };
+  }
+  if (!supabase || !SUPABASE_URL) {
+    return { available: false, reason: 'Chưa cấu hình Supabase.' };
+  }
+  try {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/check-username`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      },
+      body: JSON.stringify({ username: clean }),
+    });
+    if (res.status === 429) {
+      return { available: false, reason: 'Bạn kiểm tra quá nhanh, vui lòng thử lại sau ít phút.' };
+    }
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      return {
+        available: true, // fallback gracefully to server-side unique constraint on signup
+        reason: typeof errBody?.reason === 'string' ? errBody.reason : undefined,
+      };
+    }
+    const data = await res.json();
+    return {
+      available: Boolean(data?.available),
+      reason: data?.available ? undefined : 'Tên tài khoản này đã được sử dụng.',
+    };
+  } catch {
+    // If Edge Function is not yet deployed, do not block UI — signup constraint handles it
+    return { available: true };
+  }
+}
+
+export interface RegisterPayload {
+  fullName: string;
+  username: string;
+  email: string;
+  password: string;
+  grade?: 6 | 7 | 8 | 9 | null;
+}
+
+export async function registerWithSupabase(payload: RegisterPayload): Promise<{
+  user: AppUser | null;
+  needsEmailConfirmation: boolean;
+}> {
+  if (!supabase) {
+    throw new Error('Supabase chưa được cấu hình (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+  }
+  const cleanName = payload.fullName.trim();
+  const cleanUsername = payload.username.trim().toLowerCase();
+  const cleanEmail = payload.email.trim().toLowerCase();
+
+  if (!cleanName || cleanName.length < 2) {
+    throw new Error('Vui lòng nhập họ và tên đầy đủ.');
+  }
+  if (!isValidUsername(cleanUsername)) {
+    throw new Error('Tên tài khoản gồm 3–30 ký tự: chữ thường không dấu, số, dấu . _ -');
+  }
+  if (!isValidEmail(cleanEmail)) {
+    throw new Error('Địa chỉ email không hợp lệ.');
+  }
+
+  // Server-side uniqueness check via Edge Function (no PII exposed)
+  const check = await checkUsernameAvailable(cleanUsername);
+  if (!check.available && check.reason) {
+    throw new Error(check.reason);
+  }
+
+  setRememberMePreference(true);
+  const { data, error } = await supabase.auth.signUp({
+    email: cleanEmail,
+    password: payload.password,
+    options: {
+      emailRedirectTo: getAuthRedirectUrl(),
+      data: {
+        full_name: cleanName,
+        username: cleanUsername,
+        grade: payload.grade ?? undefined,
+      },
+    },
+  });
+
+  if (error) {
+    throw new Error(formatSupabaseAuthError(error));
+  }
+
+  const needsEmailConfirmation = !data.session;
+  const appUser = data.user ? await fetchAppUserWithProfile(data.user) : null;
+  return { user: appUser, needsEmailConfirmation };
+}
+
+/**
+ * Signs in with EITHER email OR username + password:
+ * - Email goes directly to Supabase Auth `signInWithPassword`.
+ * - Username goes strictly to server-side `username-login` Edge Function (rate-limited, zero email exposure).
+ */
+export async function signInWithIdentifierPassword(
+  identifier: string,
+  password: string,
+  rememberMe = true
+): Promise<AppUser> {
+  if (!supabase) {
+    throw new Error('Supabase chưa được cấu hình (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+  }
+  const cleanId = identifier.trim();
+  if (!cleanId || !password) {
+    throw new Error('Vui lòng nhập tên tài khoản/email và mật khẩu.');
+  }
+
+  setRememberMePreference(rememberMe);
+
+  // Case 1: Email + password
+  if (cleanId.includes('@')) {
+    if (!isValidEmail(cleanId)) {
+      throw new Error('Địa chỉ email không hợp lệ.');
+    }
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: cleanId.toLowerCase(),
+      password,
+    });
+    if (error || !data.user) {
+      throw new Error(formatSupabaseAuthError(error));
+    }
+    const appUser = await fetchAppUserWithProfile(data.user);
+    if (!appUser) throw new Error('Không thể tải thông tin tài khoản.');
+    return appUser;
+  }
+
+  // Case 2: Username + password (strictly verified on server via Edge Function)
+  const cleanUsername = cleanId.toLowerCase();
+  if (!isValidUsername(cleanUsername)) {
+    throw new Error('Tên tài khoản hoặc mật khẩu không đúng.');
+  }
+
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/username-login`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+    },
+    body: JSON.stringify({ username: cleanUsername, password }),
+  }).catch(() => {
+    throw new Error(
+      'Không thể kết nối tới Edge Function đăng nhập bằng username. Hãy chắc chắn đã deploy hàm "username-login" trên Supabase hoặc đăng nhập tạm bằng email.'
+    );
+  });
+
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body?.session?.access_token || !body?.session?.refresh_token) {
+    throw new Error(
+      typeof body?.error === 'string' && body.error
+        ? body.error
+        : 'Tên tài khoản hoặc mật khẩu không đúng.'
+    );
+  }
+
+  const { data: sessData, error: sessErr } = await supabase.auth.setSession({
+    access_token: body.session.access_token,
+    refresh_token: body.session.refresh_token,
+  });
+  if (sessErr || !sessData.user) {
+    throw new Error(formatSupabaseAuthError(sessErr));
+  }
+  const appUser = await fetchAppUserWithProfile(sessData.user);
+  if (!appUser) throw new Error('Không thể khôi phục phiên đăng nhập.');
+  return appUser;
+}
+
+export async function signInWithGoogleSupabase(): Promise<void> {
+  if (!supabase) {
+    throw new Error('Supabase chưa được cấu hình (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+  }
+  setRememberMePreference(true);
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: getAuthRedirectUrl(),
+      queryParams: {
+        prompt: 'select_account',
+      },
+    },
+  });
+  if (error) {
+    throw new Error(formatSupabaseAuthError(error));
+  }
+}
+
+export async function sendPasswordResetEmail(email: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('Supabase chưa được cấu hình (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    throw new Error('Vui lòng nhập địa chỉ email hợp lệ.');
+  }
+  const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+    redirectTo: getAuthRedirectUrl(),
+  });
+  if (error) {
+    throw new Error(formatSupabaseAuthError(error));
+  }
+}
+
+export async function updateUserPassword(newPassword: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('Supabase chưa được cấu hình.');
+  }
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) {
+    throw new Error(formatSupabaseAuthError(error));
+  }
+}
+
+export async function signOutSupabase(): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    console.warn('Supabase signOut warning:', error);
+  }
+}
+
+export async function getCurrentSession(): Promise<Session | null> {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  return data.session ?? null;
+}
+
+/**
+ * Uploads an avatar image to Supabase Storage (`avatars/{uid}/avatar.{ext}`).
+ * Validates MIME type and max file size (2MB) before uploading.
+ */
+export async function uploadAvatarToSupabaseStorage(
+  uid: string,
+  file: File
+): Promise<string> {
+  if (!supabase) {
+    throw new Error('Supabase Storage chưa được cấu hình.');
+  }
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+  if (!allowedTypes.includes(file.type)) {
+    throw new Error('Chỉ hỗ trợ ảnh JPG, PNG, WebP hoặc GIF.');
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    throw new Error('Dung lượng ảnh đại diện tối đa là 2MB.');
+  }
+  const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : file.type === 'image/gif' ? 'gif' : 'jpg';
+  const filePath = `${uid}/avatar.${ext}`;
+
+  const { error: uploadErr } = await supabase.storage
+    .from('avatars')
+    .upload(filePath, file, { upsert: true, contentType: file.type, cacheControl: '3600' });
+
+  if (uploadErr) {
+    throw new Error(`Không thể tải ảnh lên Supabase Storage: ${uploadErr.message}`);
+  }
+
+  const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
+  // Append timestamp query so browsers refresh cached avatar immediately
+  return `${data.publicUrl}?t=${Date.now()}`;
+}

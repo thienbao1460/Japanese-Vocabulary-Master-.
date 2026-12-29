@@ -1,0 +1,64 @@
+# Hướng dẫn cấu hình Supabase cho THCS Bình Thắng
+
+Tài liệu này hướng dẫn từng bước chuyển đổi đầy đủ từ Firebase sang Supabase (giữ nguyên dữ liệu Firebase cũ cho đến khi bạn xác minh xong).
+
+## 1. Tạo hoặc mở dự án Supabase
+1. Truy cập [https://supabase.com/dashboard](https://supabase.com/dashboard) và đăng nhập.
+2. Mở dự án Supabase hiện có của bạn (hoặc tạo dự án mới miễn phí, chọn region gần Việt Nam như `ap-southeast-1` Singapore).
+
+## 2. Chạy SQL tạo toàn bộ bảng, RLS, Trigger, Storage & Realtime
+1. Trong Supabase Dashboard → **SQL Editor** → **New Query**.
+2. Sao chép toàn bộ nội dung file `supabase/migrations/001_initial_schema.sql`.
+3. Bấm **Run**.
+4. Các bảng được tạo tự động:
+   - `profiles` (họ tên, username duy nhất, lớp, XP, cấp độ, chuỗi, vai trò — **không lưu mật khẩu**)
+   - `user_settings` (giao diện, ngôn ngữ, `platform_state` đồng bộ đa thiết bị)
+   - `learning_progress`, `vocabulary_progress`, `quiz_history`, `kanji_progress`, `grammar_progress`, `achievements`, `activity_events`
+   - `public_decks`, `public_vocab`, `public_grammar` (chỉ Admin mới được ghi)
+   - `leaderboard` (chỉ chủ sở hữu sửa chỉ số học tập; Admin chỉ ẩn/hiện/ghi chú)
+   - `auth_rate_limits` (chỉ Edge Function dùng để chống brute-force)
+   - Bucket Storage `avatars` (tối đa 2MB, chỉ ảnh)
+
+## 3. Deploy 2 Edge Functions (đăng nhập bằng Username & kiểm tra Username)
+Cài Supabase CLI (nếu chưa có) rồi chạy:
+
+```bash
+supabase login
+supabase link --project-ref <YOUR_PROJECT_REF>
+supabase functions deploy username-login --no-verify-jwt
+supabase functions deploy check-username --no-verify-jwt
+```
+
+Supabase tự động cung cấp `SUPABASE_URL`, `SUPABASE_ANON_KEY`, và `SUPABASE_SERVICE_ROLE_KEY` bên trong Edge Functions — bạn **không bao giờ** đưa `SUPABASE_SERVICE_ROLE_KEY` vào frontend.
+
+## 4. Cấu hình Google OAuth & Redirect URLs (hỗ trợ GitHub Pages)
+1. **Authentication → URL Configuration**:
+   - **Site URL**: `https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/`
+   - **Redirect URLs** (thêm từng dòng):
+     - `https://thienbaodepzai.github.io/**`
+     - `https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/**`
+     - `http://localhost:3000/**`
+     - (và URL preview AI Studio nếu bạn test trên preview)
+2. **Authentication → Providers → Google**:
+   - Bật **Enable Sign in with Google**.
+   - Nhập **Client ID** và **Client Secret** từ Google Cloud Console.
+   - Trong Google Cloud Console → OAuth 2.0 Client → **Authorized redirect URIs**, thêm đúng callback URL Supabase hiển thị (`https://<YOUR_PROJECT_REF>.supabase.co/auth/v1/callback`).
+3. **Authentication → Providers → Email**:
+   - Bật **Enable Email provider** và chọn yêu cầu xác nhận email (hoặc tắt tạm nếu bạn muốn học sinh đăng ký xong đăng nhập ngay không cần mở email — tuy nhiên khuyến nghị bật xác nhận email khi dùng thật).
+
+## 5. Khai báo biến môi trường Frontend (`.env` / GitHub Actions Secrets)
+Trong GitHub Repository → **Settings → Secrets and variables → Actions** (và/hoặc `.env` cục bộ):
+
+```env
+VITE_SUPABASE_URL=https://<YOUR_PROJECT_REF>.supabase.co
+VITE_SUPABASE_ANON_KEY=<YOUR_PUBLISHABLE_OR_ANON_KEY>
+VITE_ADMIN_EMAIL=tnthienbao230715@gmail.com
+VITE_SITE_URL=https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/
+```
+
+Chỉ dùng **Anon/Publishable Key** ở frontend (`VITE_SUPABASE_ANON_KEY`). Tuyệt đối **không** gắn `SERVICE_ROLE_KEY` vào bất kỳ biến `VITE_*` nào.
+
+## 6. Di chuyển dữ liệu Firebase cũ (an toàn, không xóa dữ liệu cũ)
+- **Bộ bài học Excel công khai**: Sau khi đăng nhập Admin trên bản Supabase, bấm nút **"Chuyển dữ liệu Excel từ Firebase cũ"** trong mục Hồ sơ (Profile) để sao chép toàn bộ `publicDecks`, `publicVocab`, `publicGrammar` sang Supabase.
+- **Tài khoản & mật khẩu cũ**: Mật khẩu cũ của Firebase Auth không thể sao chép thẳng sang Supabase Auth. Học sinh từng dùng Google chỉ cần bấm **Đăng nhập bằng Google** (cùng email) hoặc đăng ký mới / dùng **Quên mật khẩu** để đặt mật khẩu trên Supabase.
+- **Bản sao lưu học tập cá nhân**: Học sinh có thể dùng nút **Xuất JSON** trước khi chuyển và **Nhập JSON** trong mục Sổ tay (Notebook) — hệ thống sẽ tự động đồng bộ toàn bộ lên Supabase.

@@ -13,18 +13,17 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import { ACHIEVEMENTS, getLevelTitle } from '../lib/gamification';
 import { DEFAULT_AVATAR_URL } from '../lib/storage';
 import { BG_COLOR_SWATCHES, WALLPAPER_PRESETS } from '../lib/appearancePresets';
 import { compressAvatarFile } from '../lib/mediaStore';
-import { CustomAppearance, JlptLevel, ThemePreset, UserComputedStats, UserProfile, VocabDeck } from '../types';
+import { AppUser, CustomAppearance, JlptLevel, ThemePreset, UserComputedStats, UserProfile, VocabDeck } from '../types';
 
 interface ProfileViewProps {
   profile: UserProfile;
   stats: UserComputedStats;
   decks: VocabDeck[];
-  user: User | null;
+  user: AppUser | null;
   isAdmin: boolean;
   legacyPrivateCount: number;
   themePreset?: ThemePreset;

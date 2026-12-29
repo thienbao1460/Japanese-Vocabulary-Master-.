@@ -13,8 +13,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
-import { LeaderboardEntry, ThcsGrade } from '../types';
+import { AppUser, LeaderboardEntry, ThcsGrade } from '../types';
 import { THCS_GRADES } from '../lib/deckGrade';
 import { getLevelTitle } from '../lib/gamification';
 import { DEFAULT_AVATAR_URL } from '../lib/storage';
@@ -22,7 +21,7 @@ import { DEFAULT_AVATAR_URL } from '../lib/storage';
 interface LeaderboardViewProps {
   entries: LeaderboardEntry[];
   loading: boolean;
-  user: User | null;
+  user: AppUser | null;
   isAdmin: boolean;
   memberGrade: ThcsGrade | null;
   onChangeMemberGrade: (grade: ThcsGrade) => Promise<void>;

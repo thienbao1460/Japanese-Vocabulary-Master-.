@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, User } from 'firebase/auth';
-import { Unsubscribe } from 'firebase/firestore';
 import {
   ActivityEvent,
   AppTab,
+  AppUser,
   ArenaSubmission,
   CompetitionRecord,
   CustomAppearance,
@@ -27,46 +26,51 @@ import {
 } from './types';
 import {
   ADMIN_EMAIL,
-  auth,
-  consumeGoogleRedirectResult,
-  firebaseEnabled,
-  formatFirebaseAuthError,
+  formatSupabaseAuthError,
   isAdminUser,
-  signInWithGoogleSmart,
-  testConnection,
-} from './lib/firebase';
+  supabase,
+  supabaseEnabled as firebaseEnabled,
+} from './lib/supabase';
 import {
-  adminDeleteLeaderboardEntry,
-  adminUpdateLeaderboardModeration,
+  fetchAppUserWithProfile,
+  RegisterPayload,
+  registerWithSupabase,
+  sendPasswordResetEmail,
+  signInWithGoogleSupabase,
+  signInWithIdentifierPassword,
+  signOutSupabase,
+  updateUserPassword,
+} from './lib/supabaseAuth';
+import {
   clearPersonalLocalData,
   createDefaultProfile,
-  deletePublicDeckCloud,
-  deletePublicVocabCloud,
-  loadLeaderboard,
-  loadLegacyPrivateCatalog,
   loadLocalWorkspace,
-  loadPublicCatalog,
-  loadUserCloudData,
+  loadPublicCatalog as loadLegacyFirebasePublicCatalog,
   mergeVocabWithProgress,
   PublicCatalog,
-  publishDeckToPublic,
-  publishGrammarBatchToPublic,
-  publishLegacyCatalogToPublic,
-  publishVocabBatchToPublic,
-  saveActivityCloud,
   saveLocalWorkspace,
-  savePlatformSettingsCloud,
-  saveQuizResultCloud,
-  saveUserProgressCloud,
-  subscribeUserActivity,
-  subscribeUserPlatformSettings,
-  subscribeUserProfile,
-  subscribeUserProgress,
-  subscribeUserQuizzes,
-  syncMyLeaderboardEntry,
-  syncProfileToCloud,
-  updatePublicVocabCloud,
 } from './lib/storage';
+import {
+  adminDeleteLeaderboardSupabase as adminDeleteLeaderboardEntry,
+  adminUpdateLeaderboardModerationSupabase as adminUpdateLeaderboardModeration,
+  deletePublicDeckSupabase,
+  deletePublicVocabSupabase as deletePublicVocabCloud,
+  loadLeaderboardSupabase as loadLeaderboard,
+  loadPublicCatalogSupabase as loadPublicCatalog,
+  loadUserCloudDataSupabase as loadUserCloudData,
+  publishDeckSupabase as publishDeckToPublic,
+  publishGrammarBatchSupabase as publishGrammarBatchToPublic,
+  publishVocabBatchSupabase as publishVocabBatchToPublic,
+  saveActivitySupabase as saveActivityCloud,
+  savePlatformSettingsSupabase as savePlatformSettingsCloud,
+  saveQuizResultSupabase as saveQuizResultCloud,
+  saveUserProgressSupabase as saveUserProgressCloud,
+  subscribeUserRealtimeSupabase,
+  syncMyLeaderboardSupabase as syncMyLeaderboardEntry,
+  syncProfileSupabase as syncProfileToCloud,
+  updatePublicVocabSupabase as updatePublicVocabCloud,
+} from './lib/supabaseStorage';
+import { firebaseEnabled as legacyFirebaseAvailable } from './lib/firebase';
 import {
   countSyncTasksForUser,
   enqueueSyncTask,
@@ -100,7 +104,7 @@ import { deleteWallpaperBlob, getWallpaperBlob, saveWallpaperBlob } from './lib/
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
 import { ExcelImportModal } from './components/ExcelImportModal';
-import { AuthModal } from './components/AuthModal';
+import { AuthModal, AuthModalMode } from './components/AuthModal';
 import { MusicPlayerWidget } from './components/MusicPlayerWidget';
 import { CommandMenu } from './components/CommandMenu';
 import { DashboardView } from './views/DashboardView';
@@ -162,10 +166,12 @@ function MainApp() {
   const wallpaperUrlRef = useRef<string | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'success' | 'error' } | null>(null);
 
-  // Firebase Auth & Sync state
-  const [user, setUser] = useState<User | null>(null);
+  // Supabase Auth & Sync state
+  const [user, setUser] = useState<AppUser | null>(null);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [authSuccess, setAuthSuccess] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
@@ -178,7 +184,7 @@ function MainApp() {
   const lastRemotePlatformJsonRef = useRef<string>('');
   const platformClientUpdatedAtRef = useRef<number>(loadPlatformUpdatedAt());
   const isFlushingQueueRef = useRef(false);
-  const snapshotUnsubsRef = useRef<Unsubscribe[]>([]);
+  const snapshotUnsubsRef = useRef<Array<() => void>>([]);
 
   const awardedKeysRef = useRef<Set<string>>(new Set(initialLocal.awardedKeys));
   const profileRef = useRef<UserProfile>(profile);
@@ -507,30 +513,9 @@ function MainApp() {
   // Fetch public catalog and leaderboard immediately on app mount (no login required)
   useEffect(() => {
     if (!firebaseEnabled) return;
-    void testConnection();
     void refreshPublicCatalog(true);
     void refreshLeaderboard(true);
   }, [refreshPublicCatalog, refreshLeaderboard]);
-
-  // Handle mobile/tablet Google Sign-In redirect result on startup
-  useEffect(() => {
-    if (!firebaseEnabled) return;
-    let active = true;
-    void consumeGoogleRedirectResult().then(({ user: redirectUser, error }) => {
-      if (!active) return;
-      if (error) {
-        const msg = formatFirebaseAuthError(error);
-        setAuthError(msg);
-        setAuthOpen(true);
-        showToast(msg, 'error');
-      } else if (redirectUser) {
-        showToast('Đăng nhập Google thành công! Đang đồng bộ dữ liệu...', 'success');
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [showToast]);
 
   // Online / offline detection + auto-flush queued sync writes
   useEffect(() => {
@@ -566,7 +551,7 @@ function MainApp() {
 
   // Reusable full cloud hydration + conflict-safe merge + push local diffs
   const hydrateAndMergeUserData = useCallback(
-    async (targetUser: User, showSuccessToast = true) => {
+    async (targetUser: AppUser, showSuccessToast = true) => {
       setSyncing(true);
       setSyncStatus('loading');
       setSyncError('');
@@ -797,18 +782,26 @@ function MainApp() {
           setSyncError('');
         }
 
-        // If verified admin, check for old private decks to migrate
+        // If verified admin and legacy Firebase config exists, offer non-destructive catalog migration
         if (isAdminUser(targetUser)) {
-          const legacy = await loadLegacyPrivateCatalog(targetUser.uid);
-          const publicIds = new Set(publicCatalog.decks.map((d) => d.id));
-          const unmigratedDecks = legacy.decks.filter((d) => !publicIds.has(d.id));
-          if (unmigratedDecks.length > 0) {
-            const keepIds = new Set(unmigratedDecks.map((d) => d.id));
-            setLegacyCatalog({
-              decks: unmigratedDecks,
-              vocab: legacy.vocab.filter((v) => keepIds.has(v.deckId)),
-              grammar: legacy.grammar.filter((g) => keepIds.has(g.deckId)),
-            });
+          if (legacyFirebaseAvailable) {
+            try {
+              const legacy = await loadLegacyFirebasePublicCatalog();
+              const publicIds = new Set(publicCatalog.decks.map((d) => d.id));
+              const unmigratedDecks = legacy.decks.filter((d) => !publicIds.has(d.id));
+              if (unmigratedDecks.length > 0) {
+                const keepIds = new Set(unmigratedDecks.map((d) => d.id));
+                setLegacyCatalog({
+                  decks: unmigratedDecks,
+                  vocab: legacy.vocab.filter((v) => keepIds.has(v.deckId)),
+                  grammar: legacy.grammar.filter((g) => keepIds.has(g.deckId)),
+                });
+              } else {
+                setLegacyCatalog(null);
+              }
+            } catch {
+              setLegacyCatalog(null);
+            }
           } else {
             setLegacyCatalog(null);
           }
@@ -834,31 +827,19 @@ function MainApp() {
     [classifySyncFailure, flushSyncQueue, refreshLeaderboard, runCloudWrite, showToast]
   );
 
-  // Attach read-only real-time onSnapshot listeners (NEVER write back inside snapshot callbacks)
+  // Attach read-only Supabase Realtime listeners (NEVER write back inside callbacks)
   const attachRealtimeListeners = useCallback(
     (uid: string) => {
       cleanupRealtimeListeners();
-      const onSnapErr = (err: unknown) => {
-        const info = classifySyncFailure(err);
-        setSyncError(info.message);
-        setSyncStatus(info.offline ? 'offline' : 'error');
-      };
-
-      const unsubProfile = subscribeUserProfile(
-        uid,
-        (remoteProfile) => {
-          if (!remoteProfile || !hasHydratedCloudRef.current) return;
+      const unsub = subscribeUserRealtimeSupabase(uid, {
+        onProfile: (remoteProfile) => {
+          if (!hasHydratedCloudRef.current) return;
           setProfile((prev) => mergeProfiles(prev, remoteProfile));
           setLastSyncedAt(Date.now());
           if (countSyncTasksForUser(uid) === 0) setSyncStatus('synced');
         },
-        onSnapErr
-      );
-
-      const unsubPlatform = subscribeUserPlatformSettings(
-        uid,
-        (remoteSettings) => {
-          if (!remoteSettings?.state || !hasHydratedCloudRef.current) return;
+        onSettings: (remoteSettings) => {
+          if (!remoteSettings.state || !hasHydratedCloudRef.current) return;
           if (remoteSettings.stateJson === lastRemotePlatformJsonRef.current) return;
           const prevLocalTs = platformClientUpdatedAtRef.current;
           applyingRemotePlatformRef.current = true;
@@ -877,58 +858,39 @@ function MainApp() {
           setLastSyncedAt(Date.now());
           if (countSyncTasksForUser(uid) === 0) setSyncStatus('synced');
         },
-        onSnapErr
-      );
-
-      const unsubProgress = subscribeUserProgress(
-        uid,
-        (remoteProgress) => {
+        onVocabProgress: (remoteProg) => {
           if (!hasHydratedCloudRef.current) return;
-          setProgressMap((prev) => mergeProgressMaps(prev, remoteProgress).merged);
+          setProgressMap((prev) => mergeProgressMaps(prev, { [remoteProg.vocabId]: remoteProg }).merged);
         },
-        onSnapErr
-      );
-
-      const unsubQuizzes = subscribeUserQuizzes(
-        uid,
-        (remoteQuizzes) => {
+        onQuiz: (remoteQuiz) => {
           if (!hasHydratedCloudRef.current) return;
-          setQuizzes((prev) => mergeQuizzes(prev, remoteQuizzes).merged);
+          setQuizzes((prev) => mergeQuizzes(prev, [remoteQuiz]).merged);
         },
-        onSnapErr
-      );
-
-      const unsubActivity = subscribeUserActivity(
-        uid,
-        (remoteActivities) => {
+        onActivity: (remoteAct) => {
           if (!hasHydratedCloudRef.current) return;
-          setActivities((prev) => mergeActivities(prev, remoteActivities).merged);
+          setActivities((prev) => mergeActivities(prev, [remoteAct]).merged);
         },
-        onSnapErr
-      );
-
-      snapshotUnsubsRef.current = [
-        unsubProfile,
-        unsubPlatform,
-        unsubProgress,
-        unsubQuizzes,
-        unsubActivity,
-      ];
+      });
+      snapshotUnsubsRef.current = [unsub];
     },
-    [classifySyncFailure, cleanupRealtimeListeners]
+    [cleanupRealtimeListeners]
   );
 
-  // Firebase Auth listener for personal progress sync + real-time listeners + admin privileges
+  // Supabase Auth listener: session restore, token refresh, OAuth callback, and password recovery
   useEffect(() => {
-    if (!firebaseEnabled || !auth) return;
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+    if (!firebaseEnabled || !supabase) return;
+    let active = true;
+
+    const handleSessionUser = async (sessionUser: Parameters<typeof fetchAppUserWithProfile>[0]) => {
+      const nextUser = await fetchAppUserWithProfile(sessionUser);
+      if (!active) return;
       setUser(nextUser);
       if (nextUser && hydratedUidRef.current !== nextUser.uid) {
         hydratedUidRef.current = nextUser.uid;
         hasHydratedCloudRef.current = false;
         setPendingSyncCount(countSyncTasksForUser(nextUser.uid));
         await hydrateAndMergeUserData(nextUser, true);
-        if (hydratedUidRef.current === nextUser.uid) {
+        if (active && hydratedUidRef.current === nextUser.uid) {
           attachRealtimeListeners(nextUser.uid);
         }
       } else if (!nextUser) {
@@ -941,9 +903,31 @@ function MainApp() {
         setSyncError('');
         setPendingSyncCount(0);
       }
+    };
+
+    // Initial session restore on page reload / browser reopen
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      void handleSessionUser(data.session?.user ?? null);
     });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        setAuthModalMode('reset');
+        setAuthError('');
+        setAuthSuccess('Vui lòng nhập mật khẩu mới cho tài khoản của bạn.');
+        setAuthOpen(true);
+      }
+      // Defer async profile fetch slightly to avoid Supabase auth lock deadlocks
+      window.setTimeout(() => {
+        if (active) void handleSessionUser(session?.user ?? null);
+      }, 0);
+    });
+
     return () => {
-      unsub();
+      active = false;
+      authSub.subscription.unsubscribe();
       cleanupRealtimeListeners();
     };
   }, [attachRealtimeListeners, cleanupRealtimeListeners, hydrateAndMergeUserData]);
@@ -1180,26 +1164,95 @@ function MainApp() {
     }
   };
 
-  const handleSignIn = async (preferredMethod: 'auto' | 'popup' | 'redirect' = 'auto') => {
-    if (!auth) return;
+  const handleLoginPassword = async (identifier: string, password: string, rememberMe: boolean) => {
     setAuthError('');
+    setAuthSuccess('');
     setAuthLoading(true);
     try {
-      const outcome = await signInWithGoogleSmart(preferredMethod);
-      if (outcome === 'signed_in') {
+      const signedInUser = await signInWithIdentifierPassword(identifier, password, rememberMe);
+      setUser(signedInUser);
+      setAuthOpen(false);
+    } catch (err) {
+      setAuthError(formatSupabaseAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleRegister = async (payload: RegisterPayload) => {
+    setAuthError('');
+    setAuthSuccess('');
+    setAuthLoading(true);
+    try {
+      const res = await registerWithSupabase(payload);
+      if (res.needsEmailConfirmation) {
+        setAuthSuccess(
+          'Đăng ký thành công! Vui lòng mở hộp thư email (kể cả mục Spam) để xác nhận tài khoản trước khi đăng nhập.'
+        );
+        setAuthModalMode('login');
+      } else {
+        setUser(res.user);
         setAuthOpen(false);
+        showToast('Đăng ký và đăng nhập thành công!', 'success');
       }
     } catch (err) {
-      setAuthError(formatFirebaseAuthError(err));
+      setAuthError(formatSupabaseAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignInGoogle = async () => {
+    setAuthError('');
+    setAuthSuccess('');
+    setAuthLoading(true);
+    try {
+      await signInWithGoogleSupabase();
+    } catch (err) {
+      setAuthError(formatSupabaseAuthError(err));
+      setAuthLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async (email: string) => {
+    setAuthError('');
+    setAuthSuccess('');
+    setAuthLoading(true);
+    try {
+      await sendPasswordResetEmail(email);
+      setAuthSuccess(
+        'Đã gửi liên kết đặt lại mật khẩu tới email của bạn. Vui lòng kiểm tra hộp thư (kể cả mục Spam).'
+      );
+    } catch (err) {
+      setAuthError(formatSupabaseAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (newPassword: string) => {
+    setAuthError('');
+    setAuthSuccess('');
+    setAuthLoading(true);
+    try {
+      await updateUserPassword(newPassword);
+      setAuthSuccess('Đã cập nhật mật khẩu mới thành công!');
+      setAuthModalMode('login');
+      showToast('Đã đổi mật khẩu thành công!', 'success');
+    } catch (err) {
+      setAuthError(formatSupabaseAuthError(err));
     } finally {
       setAuthLoading(false);
     }
   };
 
   const handleSignOut = async () => {
-    if (!auth) return;
     try {
-      await signOut(auth);
+      await signOutSupabase();
+      setUser(null);
+      setAuthModalMode('login');
+      setAuthError('');
+      setAuthSuccess('');
       setAuthOpen(false);
       showToast('Đã đăng xuất. Bạn vẫn có thể xem các bộ từ công khai.', 'info');
     } catch (err) {
@@ -1211,13 +1264,21 @@ function MainApp() {
     if (!requireAdmin() || !user || !legacyCatalog || legacyCatalog.decks.length === 0) return;
     setSyncing(true);
     try {
-      await publishLegacyCatalogToPublic(user.uid, legacyCatalog);
+      for (const deck of legacyCatalog.decks) {
+        await publishDeckToPublic(user.uid, deck);
+      }
+      if (legacyCatalog.vocab.length > 0) {
+        await publishVocabBatchToPublic(user.uid, legacyCatalog.vocab);
+      }
+      if (legacyCatalog.grammar.length > 0) {
+        await publishGrammarBatchToPublic(user.uid, legacyCatalog.grammar);
+      }
       await refreshPublicCatalog(true);
       setLegacyCatalog(null);
-      showToast(`Đã đăng công khai ${legacyCatalog.decks.length} bộ Excel cũ cho mọi người!`, 'success');
+      showToast(`Đã sao chép ${legacyCatalog.decks.length} bộ Excel từ Firebase cũ sang Supabase!`, 'success');
     } catch (err) {
       console.error(err);
-      showToast('Không thể đăng bộ cũ lên công khai. Vui lòng thử lại.', 'error');
+      showToast('Không thể chuyển dữ liệu Firebase cũ sang Supabase. Vui lòng thử lại.', 'error');
     } finally {
       setSyncing(false);
     }
@@ -1715,10 +1776,8 @@ function MainApp() {
   // Admin-only: Delete shared deck
   const handleDeleteDeck = async (deckId: string) => {
     if (!requireAdmin()) return;
-    const vIds = rawVocab.filter((v) => v.deckId === deckId).map((v) => v.id);
-    const gIds = grammar.filter((g) => g.deckId === deckId).map((g) => g.id);
     try {
-      await deletePublicDeckCloud(deckId, vIds, gIds);
+      await deletePublicDeckSupabase(deckId);
       setDecks((prev) => prev.filter((d) => d.id !== deckId));
       setRawVocab((prev) => prev.filter((v) => v.deckId !== deckId));
       setGrammar((prev) => prev.filter((g) => g.deckId !== deckId));
@@ -2395,19 +2454,33 @@ function MainApp() {
 
       <AuthModal
         open={authOpen}
+        initialMode={authModalMode}
         user={user}
         isAdmin={isAdmin}
-        firebaseEnabled={firebaseEnabled}
+        supabaseEnabled={firebaseEnabled}
         loading={authLoading}
         error={authError}
+        successMessage={authSuccess}
         syncStatus={syncStatus}
         lastSyncedAt={lastSyncedAt}
         pendingSyncCount={pendingSyncCount}
         syncError={syncError}
         onManualSync={() => void handleManualSync()}
-        onClose={() => setAuthOpen(false)}
-        onSignIn={(method) => void handleSignIn(method)}
-        onSignOut={() => void handleSignOut()}
+        onClearMessages={() => {
+          setAuthError('');
+          setAuthSuccess('');
+        }}
+        onClose={() => {
+          setAuthOpen(false);
+          setAuthError('');
+          setAuthSuccess('');
+        }}
+        onLoginPassword={handleLoginPassword}
+        onRegister={handleRegister}
+        onSignInGoogle={handleSignInGoogle}
+        onForgotPassword={handleForgotPassword}
+        onResetPassword={handleResetPassword}
+        onSignOut={handleSignOut}
       />
 
       {toast && (

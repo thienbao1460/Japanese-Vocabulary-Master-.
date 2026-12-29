@@ -32,8 +32,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
-import { AppTab, CustomAppearance, ThemePreset, UserComputedStats, UserProfile } from '../types';
+import { AppTab, AppUser, CustomAppearance, ThemePreset, UserComputedStats, UserProfile } from '../types';
 import { DEFAULT_AVATAR_URL } from '../lib/storage';
 import { resolveWallpaperSrc } from '../lib/appearancePresets';
 
@@ -60,7 +59,7 @@ interface LayoutShellProps {
   onOpenAuth: () => void;
   onRefreshPublic: () => void;
   isAdmin: boolean;
-  user: User | null;
+  user: AppUser | null;
   syncing: boolean;
   children: React.ReactNode;
 }
