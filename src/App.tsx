@@ -245,10 +245,16 @@ function MainApp() {
     if (isOffline || raw.toLowerCase().includes('offline') || raw.includes('network')) {
       return { offline: true, message: 'Mất kết nối mạng — dữ liệu đã lưu cục bộ.' };
     }
-    if (raw.includes('Quota exceeded')) {
-      return { offline: false, message: 'Đã chạm giới hạn lượt ghi Firestore trong ngày.' };
+    if (raw.includes('schema cache') || raw.includes('Could not find the table') || raw.includes('PGRST205')) {
+      return {
+        offline: false,
+        message: 'Cơ sở dữ liệu Supabase chưa chạy SQL khởi tạo bảng (supabase/migrations/001_initial_schema.sql).',
+      };
     }
-    if (raw.includes('permission') || raw.includes('PERMISSION_DENIED')) {
+    if (raw.includes('Quota exceeded')) {
+      return { offline: false, message: 'Đã chạm giới hạn lượt ghi dữ liệu trong ngày.' };
+    }
+    if (raw.includes('permission') || raw.includes('PERMISSION_DENIED') || raw.includes('row-level security')) {
       return { offline: false, message: 'Tài khoản chưa đủ quyền hoặc phiên đăng nhập đã hết hạn.' };
     }
     return { offline: false, message: 'Chưa gửi được lên máy chủ, sẽ tự động thử lại.' };
@@ -834,9 +840,20 @@ function MainApp() {
       const unsub = subscribeUserRealtimeSupabase(uid, {
         onProfile: (remoteProfile) => {
           if (!hasHydratedCloudRef.current) return;
-          setProfile((prev) => mergeProfiles(prev, remoteProfile));
+          setProfile((prev) =>
+            mergeProfiles(prev, {
+              ...remoteProfile,
+              theme: remoteProfile.theme ?? prev.theme,
+            })
+          );
           setLastSyncedAt(Date.now());
           if (countSyncTasksForUser(uid) === 0) setSyncStatus('synced');
+        },
+        onTheme: (remoteTheme) => {
+          if (!hasHydratedCloudRef.current) return;
+          setProfile((prev) =>
+            prev.theme === remoteTheme ? prev : { ...prev, theme: remoteTheme }
+          );
         },
         onSettings: (remoteSettings) => {
           if (!remoteSettings.state || !hasHydratedCloudRef.current) return;

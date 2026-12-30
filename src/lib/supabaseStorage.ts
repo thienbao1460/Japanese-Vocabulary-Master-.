@@ -59,6 +59,30 @@ function sanitizePublicAvatar(url: string | null | undefined): string {
   return truncate(url, 500);
 }
 
+let hasWarnedMissingSchema = false;
+
+export function isSupabaseMissingTableError(
+  err: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!err) return false;
+  const code = String(err.code ?? '').toUpperCase();
+  if (code === 'PGRST205' || code === '42P01') return true;
+  const msg = String(err.message ?? '').toLowerCase();
+  return (
+    msg.includes('could not find the table') ||
+    msg.includes('in the schema cache') ||
+    (msg.includes('relation') && msg.includes('does not exist'))
+  );
+}
+
+function warnMissingSchemaOnce(tableHint: string): void {
+  if (hasWarnedMissingSchema) return;
+  hasWarnedMissingSchema = true;
+  console.warn(
+    `[Supabase] Chưa tìm thấy bảng (${tableHint}). Hãy mở Supabase Dashboard → SQL Editor → chạy file supabase/migrations/001_initial_schema.sql (kèm lệnh NOTIFY pgrst, 'reload schema'; ở cuối).`
+  );
+}
+
 // =========================================================================
 // Public Shared Excel Catalog (Read by everyone, Written ONLY by Admin)
 // =========================================================================
@@ -84,9 +108,14 @@ export async function loadPublicCatalogSupabase(): Promise<PublicCatalog> {
       .limit(300),
   ]);
 
-  if (decksRes.error) throw new Error(decksRes.error.message);
-  if (vocabRes.error) throw new Error(vocabRes.error.message);
-  if (grammarRes.error) throw new Error(grammarRes.error.message);
+  const firstErr = decksRes.error ?? vocabRes.error ?? grammarRes.error;
+  if (firstErr) {
+    if (isSupabaseMissingTableError(firstErr)) {
+      warnMissingSchemaOnce('public_decks / public_vocab / public_grammar');
+      return { decks: [], vocab: [], grammar: [] };
+    }
+    throw new Error(firstErr.message);
+  }
 
   const decks: VocabDeck[] = (decksRes.data ?? []).map((x) => ({
     id: String(x.id),
@@ -305,11 +334,15 @@ export async function loadUserCloudDataSupabase(uid: string): Promise<UserCloudD
       .limit(200),
   ]);
 
-  if (profileRes.error) throw new Error(profileRes.error.message);
-  if (settingsRes.error) throw new Error(settingsRes.error.message);
-  if (vocabRes.error) throw new Error(vocabRes.error.message);
-  if (quizRes.error) throw new Error(quizRes.error.message);
-  if (activityRes.error) throw new Error(activityRes.error.message);
+  const firstErr =
+    profileRes.error ?? settingsRes.error ?? vocabRes.error ?? quizRes.error ?? activityRes.error;
+  if (firstErr) {
+    if (isSupabaseMissingTableError(firstErr)) {
+      warnMissingSchemaOnce('profiles / user_settings / vocabulary_progress');
+      return null;
+    }
+    throw new Error(firstErr.message);
+  }
 
   if (
     !profileRes.data &&
@@ -573,7 +606,8 @@ export async function savePlatformSettingsSupabase(
 export function subscribeUserRealtimeSupabase(
   uid: string,
   callbacks: {
-    onProfile: (profile: UserProfile) => void;
+    onProfile: (profile: Omit<UserProfile, 'theme'> & { theme?: 'light' | 'dark' }) => void;
+    onTheme?: (theme: 'light' | 'dark') => void;
     onSettings: (settings: CloudPlatformSettings) => void;
     onVocabProgress: (progress: VocabProgress) => void;
     onQuiz: (quiz: QuizResult) => void;
@@ -589,7 +623,12 @@ export function subscribeUserRealtimeSupabase(
       { event: '*', schema: 'public', table: 'profiles', filter: `id=eq.${uid}` },
       (payload) => {
         if (payload.new && typeof payload.new === 'object') {
-          callbacks.onProfile(mapProfileRow(payload.new as Record<string, unknown>));
+          // `profiles` table does not store `theme` (it lives in `user_settings`),
+          // so omit `theme` here to avoid overwriting dark mode back to light.
+          const { theme: _ignoredTheme, ...profileWithoutTheme } = mapProfileRow(
+            payload.new as Record<string, unknown>
+          );
+          callbacks.onProfile(profileWithoutTheme);
         }
       }
     )
@@ -598,7 +637,11 @@ export function subscribeUserRealtimeSupabase(
       { event: '*', schema: 'public', table: 'user_settings', filter: `user_id=eq.${uid}` },
       (payload) => {
         if (payload.new && typeof payload.new === 'object') {
-          callbacks.onSettings(mapSettingsRow(payload.new as Record<string, unknown>));
+          const row = payload.new as Record<string, unknown>;
+          if (row.theme === 'dark' || row.theme === 'light') {
+            callbacks.onTheme?.(row.theme);
+          }
+          callbacks.onSettings(mapSettingsRow(row));
         }
       }
     )
@@ -691,7 +734,13 @@ export async function loadLeaderboardSupabase(): Promise<LeaderboardEntry[]> {
     .order('xp', { ascending: false })
     .limit(200);
 
-  if (error) throw new Error(error.message);
+  if (error) {
+    if (isSupabaseMissingTableError(error)) {
+      warnMissingSchemaOnce('leaderboard');
+      return [];
+    }
+    throw new Error(error.message);
+  }
 
   return (data ?? []).map((x) => {
     const rawGrade = Number(x.grade);
@@ -720,7 +769,16 @@ export async function loadLeaderboardSupabase(): Promise<LeaderboardEntry[]> {
   });
 }
 
-export async function syncMyLeaderboardSupabase(
+const inFlightLeaderboardSync = new Map<string, Promise<'created' | 'updated' | 'skipped'>>();
+
+function isDuplicateKeyError(err: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  if (!err) return false;
+  if (String(err.code ?? '') === '23505') return true;
+  const msg = String(err.message ?? '').toLowerCase();
+  return msg.includes('duplicate key') || msg.includes('leaderboard_pkey');
+}
+
+async function runSyncMyLeaderboardSupabase(
   uid: string,
   payload: MyLeaderboardSyncPayload
 ): Promise<'created' | 'updated' | 'skipped'> {
@@ -736,11 +794,29 @@ export async function syncMyLeaderboardSupabase(
       ? payload.grade
       : null;
 
-  const { data: existing } = await supabase
+  const patch: Record<string, unknown> = {
+    display_name: safeName,
+    avatar_url: safeAvatar,
+    xp: safeXp,
+    level: safeLevel,
+    streak_days: safeStreak,
+    mastered_count: safeMastered,
+  };
+  if (safeGrade !== null) patch.grade = safeGrade;
+
+  const { data: existing, error: existingErr } = await supabase
     .from('leaderboard')
     .select('display_name, avatar_url, grade, xp, level, streak_days, mastered_count')
     .eq('id', uid)
     .maybeSingle();
+
+  if (existingErr) {
+    if (isSupabaseMissingTableError(existingErr)) {
+      warnMissingSchemaOnce('leaderboard');
+      return 'skipped';
+    }
+    throw new Error(existingErr.message);
+  }
 
   if (!existing) {
     const { error } = await supabase.from('leaderboard').insert({
@@ -757,8 +833,14 @@ export async function syncMyLeaderboardSupabase(
       is_admin_managed: false,
       note: '',
     });
-    if (error) throw new Error(error.message);
-    return 'created';
+    if (!error) return 'created';
+    // Race condition (e.g. two tabs or concurrent syncs inserted first) -> safely update stats only
+    if (isDuplicateKeyError(error)) {
+      const { error: updateErr } = await supabase.from('leaderboard').update(patch).eq('id', uid);
+      if (updateErr) throw new Error(updateErr.message);
+      return 'updated';
+    }
+    throw new Error(error.message);
   }
 
   const unchanged =
@@ -772,18 +854,27 @@ export async function syncMyLeaderboardSupabase(
 
   if (unchanged) return 'skipped';
 
-  const patch: Record<string, unknown> = {
-    display_name: safeName,
-    avatar_url: safeAvatar,
-    xp: safeXp,
-    level: safeLevel,
-    streak_days: safeStreak,
-    mastered_count: safeMastered,
-  };
-  if (safeGrade !== null) patch.grade = safeGrade;
   const { error } = await supabase.from('leaderboard').update(patch).eq('id', uid);
   if (error) throw new Error(error.message);
   return 'updated';
+}
+
+export function syncMyLeaderboardSupabase(
+  uid: string,
+  payload: MyLeaderboardSyncPayload
+): Promise<'created' | 'updated' | 'skipped'> {
+  if (!supabase || !uid) return Promise.resolve('skipped');
+  const prev = inFlightLeaderboardSync.get(uid) ?? Promise.resolve('skipped');
+  const next = prev
+    .catch(() => 'skipped' as const)
+    .then(() => runSyncMyLeaderboardSupabase(uid, payload));
+  inFlightLeaderboardSync.set(uid, next);
+  next.finally(() => {
+    if (inFlightLeaderboardSync.get(uid) === next) {
+      inFlightLeaderboardSync.delete(uid);
+    }
+  });
+  return next;
 }
 
 export async function adminUpdateLeaderboardModerationSupabase(

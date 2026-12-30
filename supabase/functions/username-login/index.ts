@@ -5,18 +5,26 @@
 // Deploy: supabase functions deploy username-login --no-verify-jwt
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
-const ALLOWED_ORIGINS = [
+const DEFAULT_ALLOWED_ORIGINS = [
   'https://thienbaodepzai.github.io',
+  'https://ais-dev-a3buq6wgb2lhztaazmlvyl-747719439871.asia-east1.run.app',
+  'https://ais-pre-a3buq6wgb2lhztaazmlvyl-747719439871.asia-east1.run.app',
   'http://localhost:3000',
   'http://localhost:5173',
 ];
 
+function getAllowedOrigins(): string[] {
+  const extra = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return Array.from(new Set([...DEFAULT_ALLOWED_ORIGINS, ...extra]));
+}
+
 function getCorsHeaders(req: Request): Record<string, string> {
   const origin = req.headers.get('Origin') ?? '';
-  const allowOrigin =
-    ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.run.app')
-      ? origin
-      : 'https://thienbaodepzai.github.io';
+  const allowed = getAllowedOrigins();
+  const allowOrigin = allowed.includes(origin) ? origin : DEFAULT_ALLOWED_ORIGINS[0];
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -25,7 +33,8 @@ function getCorsHeaders(req: Request): Record<string, string> {
   };
 }
 
-const MAX_ATTEMPTS = 7;
+const MAX_ATTEMPTS_PER_IP = 7;
+const MAX_ATTEMPTS_PER_USER = 15;
 const WINDOW_MS = 15 * 60 * 1000;
 const LOCK_MS = 15 * 60 * 1000;
 const GENERIC_ERROR = 'Tên tài khoản hoặc mật khẩu không đúng.';
@@ -77,21 +86,33 @@ Deno.serve(async (req) => {
     });
 
     const ip =
-      (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() ||
       req.headers.get('cf-connecting-ip') ||
+      (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() ||
       'unknown';
-    const rateKey = `login:${ip}:${rawUsername}`;
+    const ipRateKey = `login:${ip}:${rawUsername}`;
+    const userRateKey = `login_user:${rawUsername}`;
     const now = Date.now();
 
-    // Check rate limit
-    const { data: rlRow } = await adminClient
-      .from('auth_rate_limits')
-      .select('attempts, first_attempt_at, locked_until')
-      .eq('key', rateKey)
-      .maybeSingle();
+    // Check both IP+username and account-level rate limits (prevents spoofed X-Forwarded-For bypass)
+    const [{ data: ipRow }, { data: userRow }] = await Promise.all([
+      adminClient
+        .from('auth_rate_limits')
+        .select('attempts, first_attempt_at, locked_until')
+        .eq('key', ipRateKey)
+        .maybeSingle(),
+      adminClient
+        .from('auth_rate_limits')
+        .select('attempts, first_attempt_at, locked_until')
+        .eq('key', userRateKey)
+        .maybeSingle(),
+    ]);
 
-    if (rlRow?.locked_until && new Date(rlRow.locked_until).getTime() > now) {
-      const waitMin = Math.max(1, Math.ceil((new Date(rlRow.locked_until).getTime() - now) / 60000));
+    const activeLockMs = Math.max(
+      ipRow?.locked_until ? new Date(ipRow.locked_until).getTime() : 0,
+      userRow?.locked_until ? new Date(userRow.locked_until).getTime() : 0
+    );
+    if (activeLockMs > now) {
+      const waitMin = Math.max(1, Math.ceil((activeLockMs - now) / 60000));
       return new Response(
         JSON.stringify({
           error: `Bạn đã thử đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ${waitMin} phút.`,
@@ -100,18 +121,28 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Helper to record failed attempt
-    const recordFailure = async () => {
-      const prevFirst = rlRow?.first_attempt_at ? new Date(rlRow.first_attempt_at).getTime() : 0;
+    const bumpRateLimit = async (
+      key: string,
+      row: { attempts?: number; first_attempt_at?: string } | null,
+      maxAttempts: number
+    ) => {
+      const prevFirst = row?.first_attempt_at ? new Date(row.first_attempt_at).getTime() : 0;
       const withinWindow = prevFirst > 0 && now - prevFirst < WINDOW_MS;
-      const nextAttempts = withinWindow ? (rlRow?.attempts ?? 0) + 1 : 1;
-      const lockedUntil = nextAttempts >= MAX_ATTEMPTS ? new Date(now + LOCK_MS).toISOString() : null;
+      const nextAttempts = withinWindow ? (row?.attempts ?? 0) + 1 : 1;
+      const lockedUntil = nextAttempts >= maxAttempts ? new Date(now + LOCK_MS).toISOString() : null;
       await adminClient.from('auth_rate_limits').upsert({
-        key: rateKey,
+        key,
         attempts: nextAttempts,
-        first_attempt_at: withinWindow ? rlRow!.first_attempt_at : new Date(now).toISOString(),
+        first_attempt_at: withinWindow ? row!.first_attempt_at : new Date(now).toISOString(),
         locked_until: lockedUntil,
       });
+    };
+
+    const recordFailure = async () => {
+      await Promise.all([
+        bumpRateLimit(ipRateKey, ipRow, MAX_ATTEMPTS_PER_IP),
+        bumpRateLimit(userRateKey, userRow, MAX_ATTEMPTS_PER_USER),
+      ]);
     };
 
     // Look up internal auth user email via profiles table (server-side only, NEVER returned on error)
@@ -155,8 +186,8 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Success: clear rate limit counter & return session tokens ONLY (no raw email field leaked)
-    await adminClient.from('auth_rate_limits').delete().eq('key', rateKey);
+    // Success: clear rate limit counters & return session tokens ONLY (no raw email field leaked)
+    await adminClient.from('auth_rate_limits').delete().in('key', [ipRateKey, userRateKey]);
 
     return new Response(
       JSON.stringify({

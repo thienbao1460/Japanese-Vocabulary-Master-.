@@ -3,18 +3,26 @@
 // Deploy: supabase functions deploy check-username --no-verify-jwt
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
-const ALLOWED_ORIGINS = [
+const DEFAULT_ALLOWED_ORIGINS = [
   'https://thienbaodepzai.github.io',
+  'https://ais-dev-a3buq6wgb2lhztaazmlvyl-747719439871.asia-east1.run.app',
+  'https://ais-pre-a3buq6wgb2lhztaazmlvyl-747719439871.asia-east1.run.app',
   'http://localhost:3000',
   'http://localhost:5173',
 ];
 
+function getAllowedOrigins(): string[] {
+  const extra = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return Array.from(new Set([...DEFAULT_ALLOWED_ORIGINS, ...extra]));
+}
+
 function getCorsHeaders(req: Request): Record<string, string> {
   const origin = req.headers.get('Origin') ?? '';
-  const allowOrigin =
-    ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.run.app')
-      ? origin
-      : 'https://thienbaodepzai.github.io';
+  const allowed = getAllowedOrigins();
+  const allowOrigin = allowed.includes(origin) ? origin : DEFAULT_ALLOWED_ORIGINS[0];
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',

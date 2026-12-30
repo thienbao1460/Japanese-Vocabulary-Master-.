@@ -32,8 +32,12 @@ jobs:
       - name: Build
         run: npm run build
         env:
-          # Dòng này sẽ lấy API Key từ Bước 1 bạn đã cài để đưa vào web
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # ONLY public/publishable client variables belong in GitHub Pages builds.
+          # NEVER add SUPABASE_SERVICE_ROLE_KEY or server secrets here!
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_ADMIN_EMAIL: ${{ vars.VITE_ADMIN_EMAIL || 'tnthienbao230715@gmail.com' }}
+          VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/' }}
           
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

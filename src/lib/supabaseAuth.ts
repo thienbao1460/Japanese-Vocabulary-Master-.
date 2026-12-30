@@ -331,6 +331,9 @@ export async function uploadAvatarToSupabaseStorage(
   if (file.size > 2 * 1024 * 1024) {
     throw new Error('Dung lượng ảnh đại diện tối đa là 2MB.');
   }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uid)) {
+    throw new Error('ID tài khoản không hợp lệ khi tải ảnh đại diện.');
+  }
   const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : file.type === 'image/gif' ? 'gif' : 'jpg';
   const filePath = `${uid}/avatar.${ext}`;
 

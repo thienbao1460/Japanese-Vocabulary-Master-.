@@ -9,6 +9,7 @@ create extension if not exists "pgcrypto";
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = now();
@@ -21,6 +22,7 @@ create or replace function public.normalize_username(raw text)
 returns text
 language sql
 immutable
+set search_path = public
 as $$
   select lower(regexp_replace(trim(coalesce(raw, '')), '[^a-zA-Z0-9._-]', '', 'g'));
 $$;
@@ -97,6 +99,17 @@ begin
       end if;
       if new.id is distinct from old.id then
         raise exception 'Không thể thay đổi ID tài khoản.';
+      end if;
+      -- Keep profiles.email aligned with Supabase Auth; block arbitrary tampering by clients
+      if new.email is distinct from old.email
+         and lower(coalesce(new.email, '')) <> lower(coalesce(auth.jwt() ->> 'email', '')) then
+        new.email = old.email;
+      end if;
+      if new.legacy_firebase_uid is distinct from old.legacy_firebase_uid then
+        new.legacy_firebase_uid = old.legacy_firebase_uid;
+      end if;
+      if new.created_at is distinct from old.created_at then
+        new.created_at = old.created_at;
       end if;
     end if;
   end if;
@@ -184,6 +197,39 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_auth_user();
+
+-- Keep profiles.email and verified admin role synced when auth.users email/confirmation updates
+create or replace function public.handle_auth_user_updated()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.profiles
+  set
+    email = coalesce(new.email, email),
+    role = case
+      when lower(coalesce(new.email, '')) = 'tnthienbao230715@gmail.com'
+           and new.email_confirmed_at is not null then 'admin'
+      else role
+    end,
+    updated_at = now()
+  where id = new.id;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_updated on auth.users;
+create trigger on_auth_user_updated
+  after update of email, email_confirmed_at on auth.users
+  for each row execute function public.handle_auth_user_updated();
+
+-- Lock down RPC execution of trigger functions (never callable directly by browser clients)
+revoke execute on function public.handle_new_auth_user() from public, anon, authenticated;
+revoke execute on function public.handle_auth_user_updated() from public, anon, authenticated;
+revoke execute on function public.protect_profile_privileged_fields() from public, anon, authenticated;
+grant execute on function public.is_admin() to anon, authenticated;
 
 -- =========================================================================
 -- 2. AUTH RATE LIMITING (used strictly by Edge Functions with service_role)
@@ -416,6 +462,11 @@ as $$
 begin
   if auth.uid() is not null then
     if tg_op = 'UPDATE' then
+      -- Never allow mutating primary key, owner_id, or creation timestamp
+      new.id = old.id;
+      new.owner_id = old.owner_id;
+      new.created_at = old.created_at;
+
       if public.is_admin() and auth.uid() <> old.owner_id then
         -- Admin moderation only: cannot alter XP, mastered, streak, name, avatar, grade
         new.display_name = old.display_name;
@@ -425,7 +476,7 @@ begin
         new.level = old.level;
         new.streak_days = old.streak_days;
         new.mastered_count = old.mastered_count;
-      elsif auth.uid() = old.owner_id then
+      elsif auth.uid() = old.owner_id and not public.is_admin() then
         -- Owner cannot bypass moderation
         new.is_hidden = old.is_hidden;
         new.is_admin_managed = old.is_admin_managed;
@@ -436,6 +487,8 @@ begin
   return new;
 end;
 $$;
+
+revoke execute on function public.protect_leaderboard_fields() from public, anon, authenticated;
 
 drop trigger if exists trg_protect_leaderboard_fields on public.leaderboard;
 create trigger trg_protect_leaderboard_fields
@@ -460,69 +513,69 @@ alter table public.public_vocab enable row level security;
 alter table public.public_grammar enable row level security;
 alter table public.leaderboard enable row level security;
 
--- profiles: strictly owner-only (zero exposure of private emails/usernames to other users)
+-- profiles: strictly owner-only authenticated (zero exposure of private emails/usernames to other users or anon)
 drop policy if exists "profiles_select_own" on public.profiles;
 create policy "profiles_select_own" on public.profiles
-  for select using (auth.uid() = id);
+  for select to authenticated using (auth.uid() = id);
 
 drop policy if exists "profiles_insert_own" on public.profiles;
 create policy "profiles_insert_own" on public.profiles
-  for insert with check (auth.uid() = id and role = 'student');
+  for insert to authenticated with check (auth.uid() = id and role = 'student');
 
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles
-  for update using (auth.uid() = id)
+  for update to authenticated using (auth.uid() = id)
   with check (auth.uid() = id);
 
 -- auth_rate_limits: NO direct client access (service_role Edge Functions only)
--- (No policies created = default deny for anon & authenticated)
+revoke all on public.auth_rate_limits from anon, authenticated;
 
 -- user_settings
 drop policy if exists "user_settings_owner_all" on public.user_settings;
 create policy "user_settings_owner_all" on public.user_settings
-  for all using (auth.uid() = user_id)
+  for all to authenticated using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- learning_progress
 drop policy if exists "learning_progress_owner_all" on public.learning_progress;
 create policy "learning_progress_owner_all" on public.learning_progress
-  for all using (auth.uid() = user_id)
+  for all to authenticated using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- vocabulary_progress
 drop policy if exists "vocabulary_progress_owner_all" on public.vocabulary_progress;
 create policy "vocabulary_progress_owner_all" on public.vocabulary_progress
-  for all using (auth.uid() = user_id)
+  for all to authenticated using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- quiz_history
 drop policy if exists "quiz_history_owner_all" on public.quiz_history;
 create policy "quiz_history_owner_all" on public.quiz_history
-  for all using (auth.uid() = user_id)
+  for all to authenticated using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- kanji_progress
 drop policy if exists "kanji_progress_owner_all" on public.kanji_progress;
 create policy "kanji_progress_owner_all" on public.kanji_progress
-  for all using (auth.uid() = user_id)
+  for all to authenticated using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- grammar_progress
 drop policy if exists "grammar_progress_owner_all" on public.grammar_progress;
 create policy "grammar_progress_owner_all" on public.grammar_progress
-  for all using (auth.uid() = user_id)
+  for all to authenticated using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- achievements
 drop policy if exists "achievements_owner_all" on public.achievements;
 create policy "achievements_owner_all" on public.achievements
-  for all using (auth.uid() = user_id)
+  for all to authenticated using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- activity_events
 drop policy if exists "activity_events_owner_all" on public.activity_events;
 create policy "activity_events_owner_all" on public.activity_events
-  for all using (auth.uid() = user_id)
+  for all to authenticated using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- public_decks / public_vocab / public_grammar: public read, admin-only write
@@ -575,7 +628,7 @@ create policy "avatars_public_read" on storage.objects
 
 drop policy if exists "avatars_owner_upload" on storage.objects;
 create policy "avatars_owner_upload" on storage.objects
-  for insert with check (
+  for insert to authenticated with check (
     bucket_id = 'avatars'
     and auth.uid() is not null
     and (storage.foldername(name))[1] = auth.uid()::text
@@ -583,7 +636,12 @@ create policy "avatars_owner_upload" on storage.objects
 
 drop policy if exists "avatars_owner_update" on storage.objects;
 create policy "avatars_owner_update" on storage.objects
-  for update using (
+  for update to authenticated using (
+    bucket_id = 'avatars'
+    and auth.uid() is not null
+    and (storage.foldername(name))[1] = auth.uid()::text
+  )
+  with check (
     bucket_id = 'avatars'
     and auth.uid() is not null
     and (storage.foldername(name))[1] = auth.uid()::text
@@ -591,7 +649,7 @@ create policy "avatars_owner_update" on storage.objects
 
 drop policy if exists "avatars_owner_delete" on storage.objects;
 create policy "avatars_owner_delete" on storage.objects
-  for delete using (
+  for delete to authenticated using (
     bucket_id = 'avatars'
     and auth.uid() is not null
     and (storage.foldername(name))[1] = auth.uid()::text
@@ -645,3 +703,6 @@ begin
   alter publication supabase_realtime add table public.achievements;
 exception when duplicate_object then null;
 end $$;
+
+-- Immediately refresh PostgREST schema cache so API routes find all tables without delay
+notify pgrst, 'reload schema';

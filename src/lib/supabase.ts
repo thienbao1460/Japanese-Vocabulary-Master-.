@@ -8,10 +8,47 @@ export const ADMIN_EMAIL = (
 export const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim();
 export const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
+/**
+ * Safety guard: refuses to initialize Supabase in the browser if a secret/service-role
+ * key (`sb_secret_*` or a JWT whose payload has `role: "service_role"` / `"supabase_admin"`)
+ * was ever accidentally placed into `VITE_SUPABASE_ANON_KEY`.
+ */
+export function isSecretSupabaseKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (!trimmed) return false;
+  if (/^sb_secret_/i.test(trimmed)) return true;
+  const parts = trimmed.split('.');
+  if (parts.length === 3) {
+    try {
+      const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+      const payload = JSON.parse(atob(padded)) as { role?: unknown };
+      if (typeof payload.role === 'string') {
+        const r = payload.role.toLowerCase();
+        if (r === 'service_role' || r === 'supabase_admin') return true;
+      }
+    } catch {
+      // Not a decodable JWT (e.g. publishable key `sb_publishable_*`); safe to continue
+    }
+  }
+  return false;
+}
+
+const isLocalSupabaseUrl = (url: string): boolean =>
+  /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url);
+
+const detectedSecretKeyInBrowser = isSecretSupabaseKey(SUPABASE_ANON_KEY);
+if (detectedSecretKeyInBrowser && typeof console !== 'undefined') {
+  console.error(
+    '[Security] Blocked Supabase initialization: VITE_SUPABASE_ANON_KEY appears to be a privileged secret/service_role key. Only use the public anon/publishable key in frontend code.'
+  );
+}
+
 export const supabaseEnabled = Boolean(
   SUPABASE_URL &&
     SUPABASE_ANON_KEY &&
-    /^https?:\/\//i.test(SUPABASE_URL) &&
+    !detectedSecretKeyInBrowser &&
+    (/^https:\/\//i.test(SUPABASE_URL) || isLocalSupabaseUrl(SUPABASE_URL)) &&
     !SUPABASE_URL.includes('YOUR_PROJECT') &&
     !SUPABASE_ANON_KEY.includes('YOUR_ANON_KEY')
 );
@@ -88,13 +125,22 @@ export const supabase: SupabaseClient | null = supabaseEnabled
  * - GitHub Pages (with base path /Japanese-Vocabulary-Master-/)
  * - AI Studio preview / Cloud Run
  * - Localhost dev server
+ *
+ * NOTE: `VITE_SITE_URL` is used strictly for the website address and auth redirects.
  */
 export function getAuthRedirectUrl(): string {
+  const defaultSiteUrl = 'https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/';
   if (typeof window === 'undefined') {
-    return (
-      import.meta.env.VITE_SITE_URL ||
-      'https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/'
-    );
+    const raw = (import.meta.env.VITE_SITE_URL || defaultSiteUrl).trim();
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || isLocalSupabaseUrl(parsed.origin)) {
+        return parsed.toString();
+      }
+    } catch {
+      // fall through to safe default
+    }
+    return defaultSiteUrl;
   }
   const { origin, pathname } = window.location;
   // Preserve GitHub Pages repository subpath cleanly while stripping hash/query
