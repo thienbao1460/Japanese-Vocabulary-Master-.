@@ -37,7 +37,7 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_ADMIN_EMAIL: ${{ vars.VITE_ADMIN_EMAIL || 'tnthienbao230715@gmail.com' }}
-          VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://thienbao1460.github.io/Japanese-Vocabulary-Master-/' }}
+          VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://thienbao1460.github.io/Japanese-Vocabulary-Master-./' }}
           
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
