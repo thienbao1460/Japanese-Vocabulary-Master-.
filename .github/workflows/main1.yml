@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: ["main", "master"] # Chạy khi có code mới đẩy lên nhánh main hoặc master
+    branches: ["main", "master"]
   workflow_dispatch:
 
 permissions:
@@ -17,28 +17,28 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-          
+          cache: "npm"
+
       - name: Install dependencies
-        run: npm ci
-        
+        run: npm install
+
       - name: Build
         run: npm run build
         env:
-          # ONLY public/publishable client variables belong in GitHub Pages builds.
-          # NEVER add SUPABASE_SERVICE_ROLE_KEY or server secrets here!
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_ADMIN_EMAIL: ${{ vars.VITE_ADMIN_EMAIL || 'tnthienbao230715@gmail.com' }}
           VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://thienbao1460.github.io/Japanese-Vocabulary-Master-./' }}
-          
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
@@ -48,8 +48,10 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+
     runs-on: ubuntu-latest
     needs: build
+
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
