@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: ["main", "master"] # Chạy khi có code mới đẩy lên nhánh main hoặc master
+    branches: ["main", "master"]
   workflow_dispatch:
 
 permissions:
@@ -20,25 +20,33 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-          
+
       - name: Install dependencies
         run: npm install
-        
+
+      - name: Validate Supabase configuration
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "Supabase config is missing. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY under Settings > Secrets and variables > Actions (as secrets or variables)."
+            exit 1
+          fi
+
       - name: Build
         run: npm run build
         env:
-          # ONLY public/publishable client variables belong in GitHub Pages builds.
-          # NEVER add SUPABASE_SERVICE_ROLE_KEY or server secrets here!
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY }}
           VITE_ADMIN_EMAIL: ${{ vars.VITE_ADMIN_EMAIL || 'tnthienbao230715@gmail.com' }}
-          VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/' }}
-          
+          VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://thienbao1460.github.io/Japanese-Vocabulary-Master-./' }}
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

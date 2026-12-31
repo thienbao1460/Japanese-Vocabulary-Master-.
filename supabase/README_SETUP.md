@@ -33,10 +33,10 @@ Supabase tự động cung cấp `SUPABASE_URL`, `SUPABASE_ANON_KEY`, và `SUPAB
 
 ## 4. Cấu hình Google OAuth & Redirect URLs (hỗ trợ GitHub Pages)
 1. **Authentication → URL Configuration**:
-   - **Site URL**: `https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/`
+   - **Site URL**: `https://thienbao1460.github.io/Japanese-Vocabulary-Master-./`
    - **Redirect URLs** (thêm từng dòng):
-     - `https://thienbaodepzai.github.io/**`
-     - `https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/**`
+     - `https://thienbao1460.github.io/**`
+     - `https://thienbao1460.github.io/Japanese-Vocabulary-Master-./**`
      - `http://localhost:3000/**`
      - (và URL preview AI Studio nếu bạn test trên preview)
 2. **Authentication → Providers → Google**:
@@ -46,17 +46,17 @@ Supabase tự động cung cấp `SUPABASE_URL`, `SUPABASE_ANON_KEY`, và `SUPAB
 3. **Authentication → Providers → Email**:
    - Bật **Enable Email provider** và chọn yêu cầu xác nhận email (hoặc tắt tạm nếu bạn muốn học sinh đăng ký xong đăng nhập ngay không cần mở email — tuy nhiên khuyến nghị bật xác nhận email khi dùng thật).
 
-## 5. Khai báo biến môi trường Frontend (`.env` / GitHub Actions Secrets)
-Trong GitHub Repository → **Settings → Secrets and variables → Actions** (và/hoặc `.env` cục bộ):
+## 5. Khai báo biến môi trường Frontend (`.env` / GitHub Actions)
+Trong GitHub Repository → **Settings → Secrets and variables → Actions**, tạo hai giá trị sau (có thể đặt ở **Variables** hoặc **Secrets**):
 
-```env
-VITE_SUPABASE_URL=https://<YOUR_PROJECT_REF>.supabase.co
-VITE_SUPABASE_ANON_KEY=<YOUR_PUBLISHABLE_OR_ANON_KEY>
-VITE_ADMIN_EMAIL=tnthienbao230715@gmail.com
-VITE_SITE_URL=https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/
-```
+- `VITE_SUPABASE_URL`: URL dự án, dạng `https://<YOUR_PROJECT_REF>.supabase.co`.
+- `VITE_SUPABASE_ANON_KEY`: public anon/publishable key lấy trong Supabase Dashboard → **Project Settings → API Keys**.
 
-Chỉ dùng **Anon/Publishable Key** ở frontend (`VITE_SUPABASE_ANON_KEY`). Tuyệt đối **không** gắn `SERVICE_ROLE_KEY` vào bất kỳ biến `VITE_*` nào.
+Workflow GitHub Pages đọc các giá trị từ Secrets hoặc Variables và build lại ứng dụng khi bạn lưu cấu hình / chạy lại workflow. Nếu thiếu một trong hai giá trị, bước build sẽ báo lỗi thay vì deploy một trang không kết nối được.
+
+Ở máy local, tạo file `.env` từ `.env.example` và điền cùng hai giá trị đó. Không commit file `.env`.
+
+Chỉ dùng **Anon/Publishable Key** ở frontend. Tuyệt đối **không** gắn `SERVICE_ROLE_KEY` vào bất kỳ biến `VITE_*` nào.
 
 ## 6. Di chuyển dữ liệu Firebase cũ (an toàn, không xóa dữ liệu cũ)
 - **Bộ bài học Excel công khai**: Sau khi đăng nhập Admin trên bản Supabase, bấm nút **"Chuyển dữ liệu Excel từ Firebase cũ"** trong mục Hồ sơ (Profile) để sao chép toàn bộ `publicDecks`, `publicVocab`, `publicGrammar` sang Supabase.
