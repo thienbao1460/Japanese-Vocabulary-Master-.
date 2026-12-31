@@ -151,6 +151,57 @@ const MODE_DESCRIPTIONS: Record<TutorMode, string> = {
   correction: 'Trợ lý Sửa bài viết: chỉ ra lỗi ngữ pháp/từ vựng/trợ từ/chính tả, giải thích rõ lý do sai và đưa ra bản sửa tự nhiên hơn.',
 };
 
+app.get('/api/tts', async (req, res) => {
+  try {
+    const rawText = typeof req.query.text === 'string' ? req.query.text : '';
+    const cleanText = rawText.trim().replace(/\s+/g, ' ').slice(0, 180);
+    if (!cleanText) {
+      res.status(400).json({ error: 'Thiếu văn bản cần phát âm.' });
+      return;
+    }
+
+    const upstreamUrls = [
+      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=ja&q=${encodeURIComponent(cleanText)}`,
+      `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ja&q=${encodeURIComponent(cleanText)}`,
+    ];
+
+    let audioBuffer: Buffer | null = null;
+    for (const url of upstreamUrls) {
+      try {
+        const upstream = await fetch(url, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0',
+          },
+          referrerPolicy: 'no-referrer',
+        });
+        const contentType = upstream.headers.get('content-type') || '';
+        if (upstream.ok && contentType.includes('audio')) {
+          const arr = await upstream.arrayBuffer();
+          if (arr.byteLength > 100) {
+            audioBuffer = Buffer.from(arr);
+            break;
+          }
+        }
+      } catch {
+        // try next upstream endpoint
+      }
+    }
+
+    if (!audioBuffer) {
+      res.status(502).json({ error: 'Không thể tải âm thanh tiếng Nhật lúc này.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.send(audioBuffer);
+  } catch (err) {
+    console.error('TTS proxy error:', err);
+    res.status(500).json({ error: 'Lỗi máy chủ phát âm.' });
+  }
+});
+
 app.post('/api/ai/tutor', async (req, res) => {
   try {
     const {
