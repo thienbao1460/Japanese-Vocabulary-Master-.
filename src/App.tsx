@@ -242,20 +242,32 @@ function MainApp() {
   const classifySyncFailure = useCallback((err: unknown): { offline: boolean; message: string } => {
     const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
     const raw = err instanceof Error ? err.message : String(err);
-    if (isOffline || raw.toLowerCase().includes('offline') || raw.includes('network')) {
+    const lower = raw.toLowerCase();
+    if (isOffline || lower.includes('offline') || lower.includes('network') || lower.includes('failed to fetch')) {
       return { offline: true, message: 'Mất kết nối mạng — dữ liệu đã lưu cục bộ.' };
     }
-    if (raw.includes('schema cache') || raw.includes('Could not find the table') || raw.includes('PGRST205')) {
+    if (lower.includes('schema cache') || lower.includes('could not find the table') || lower.includes('pgrst205')) {
       return {
         offline: false,
         message: 'Cơ sở dữ liệu Supabase chưa chạy SQL khởi tạo bảng (supabase/migrations/001_initial_schema.sql).',
       };
     }
-    if (raw.includes('Quota exceeded')) {
+    if (lower.includes('quota exceeded')) {
       return { offline: false, message: 'Đã chạm giới hạn lượt ghi dữ liệu trong ngày.' };
     }
-    if (raw.includes('permission') || raw.includes('PERMISSION_DENIED') || raw.includes('row-level security')) {
-      return { offline: false, message: 'Tài khoản chưa đủ quyền hoặc phiên đăng nhập đã hết hạn.' };
+    if (
+      lower.includes('jwt expired') ||
+      lower.includes('invalid jwt') ||
+      lower.includes('refresh token') ||
+      lower.includes('not authenticated')
+    ) {
+      return { offline: false, message: 'Phiên đăng nhập Supabase đã hết hạn. Hãy đăng xuất rồi đăng nhập lại.' };
+    }
+    if (lower.includes('permission') || lower.includes('row-level security')) {
+      return {
+        offline: false,
+        message: 'Supabase từ chối quyền ghi (RLS). Hãy kiểm tra policies trong supabase/migrations/001_initial_schema.sql.',
+      };
     }
     return { offline: false, message: 'Chưa gửi được lên máy chủ, sẽ tự động thử lại.' };
   }, []);
@@ -816,16 +828,18 @@ function MainApp() {
           }
         } else {
           setLegacyCatalog(null);
-          if (showSuccessToast) {
+          if (showSuccessToast && remaining === 0) {
             showToast('Đã đồng bộ đầy đủ dữ liệu học tập từ đám mây.', 'success');
           }
         }
+        return remaining === 0;
       } catch (err) {
         console.error('Cloud hydration error:', err);
         const info = classifySyncFailure(err);
         setSyncError(info.message);
         setSyncStatus(info.offline ? 'offline' : 'error');
         showToast('Chưa thể đồng bộ đám mây; đang dùng dữ liệu cục bộ.', 'error');
+        return false;
       } finally {
         setSyncing(false);
       }
@@ -987,11 +1001,25 @@ function MainApp() {
   }, [platformState, user, runCloudWrite]);
 
   const handleManualSync = useCallback(async () => {
-    if (!user) return;
+    if (!user || !supabase) return;
+    setSyncStatus('syncing');
+    const { data, error } = await supabase.auth.refreshSession();
+    if (error) {
+      const info = classifySyncFailure(error);
+      setSyncError(info.message);
+      setSyncStatus(info.offline ? 'offline' : 'error');
+      return;
+    }
+    if (!data.session || data.session.user.id !== user.uid) {
+      setSyncError('Không tìm thấy phiên Supabase hợp lệ. Hãy đăng xuất rồi đăng nhập lại.');
+      setSyncStatus('error');
+      return;
+    }
     await flushSyncQueue(user.uid);
-    await hydrateAndMergeUserData(user, false);
+    const hydrated = await hydrateAndMergeUserData(user, false);
+    if (!hydrated || countSyncTasksForUser(user.uid) > 0) return;
     showToast('Đã đồng bộ thủ công thành công!', 'success');
-  }, [user, flushSyncQueue, hydrateAndMergeUserData, showToast]);
+  }, [user, classifySyncFailure, flushSyncQueue, hydrateAndMergeUserData, showToast]);
 
   const stats = useMemo(
     () => computeUserStats(profile, vocab, grammar, quizzes, activities),
