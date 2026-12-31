@@ -52,7 +52,7 @@ Trong GitHub Repository → **Settings → Secrets and variables → Actions**, 
 - `VITE_SUPABASE_URL`: URL dự án, dạng `https://<YOUR_PROJECT_REF>.supabase.co`.
 - `VITE_SUPABASE_ANON_KEY`: public anon/publishable key lấy trong Supabase Dashboard → **Project Settings → API Keys**.
 
-Workflow GitHub Pages đọc các giá trị từ Secrets hoặc Variables và build lại ứng dụng khi bạn lưu cấu hình / chạy lại workflow. Nếu thiếu một trong hai giá trị, bước build sẽ báo lỗi thay vì deploy một trang không kết nối được.
+Sau khi lưu cấu hình, mở tab **Actions** → **Deploy to GitHub Pages** → **Run workflow** để build và deploy lại (hoặc đẩy một commit mới). Nếu thiếu một trong hai giá trị, bước build sẽ báo lỗi thay vì deploy một trang không kết nối được.
 
 Ở máy local, tạo file `.env` từ `.env.example` và điền cùng hai giá trị đó. Không commit file `.env`.
 
