@@ -241,7 +241,12 @@ function MainApp() {
 
   const classifySyncFailure = useCallback((err: unknown): { offline: boolean; message: string } => {
     const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    const raw = err instanceof Error ? err.message : String(err);
+    const raw =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : String(err);
     const lower = raw.toLowerCase();
     if (isOffline || lower.includes('offline') || lower.includes('network') || lower.includes('failed to fetch')) {
       return { offline: true, message: 'Mất kết nối mạng — dữ liệu đã lưu cục bộ.' };
@@ -259,7 +264,8 @@ function MainApp() {
       lower.includes('jwt expired') ||
       lower.includes('invalid jwt') ||
       lower.includes('refresh token') ||
-      lower.includes('not authenticated')
+      lower.includes('not authenticated') ||
+      lower.includes('auth session missing')
     ) {
       return { offline: false, message: 'Phiên đăng nhập Supabase đã hết hạn. Hãy đăng xuất rồi đăng nhập lại.' };
     }
@@ -294,6 +300,22 @@ function MainApp() {
         enqueueAndMarkFailure(task, new Error('client is offline'));
         return false;
       }
+      if (!supabase) {
+        enqueueAndMarkFailure(task, new Error('Supabase chưa được cấu hình'));
+        return false;
+      }
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) {
+        enqueueAndMarkFailure(
+          task,
+          sessionError ?? new Error('Auth session missing - vui lòng đăng xuất và đăng nhập lại')
+        );
+        return false;
+      }
+      if (sessionData.session.user.id !== uid) {
+        enqueueAndMarkFailure(task, new Error('Phiên đăng nhập không khớp tài khoản đang đồng bộ'));
+        return false;
+      }
       setSyncStatus('syncing');
       try {
         await action();
@@ -316,6 +338,22 @@ function MainApp() {
       if (!firebaseEnabled || !uid || isFlushingQueueRef.current) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setSyncStatus('offline');
+        setPendingSyncCount(countSyncTasksForUser(uid));
+        return;
+      }
+      if (!supabase) {
+        setSyncError('Supabase chưa được cấu hình.');
+        setSyncStatus('error');
+        setPendingSyncCount(countSyncTasksForUser(uid));
+        return;
+      }
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session || sessionData.session.user.id !== uid) {
+        const info = classifySyncFailure(
+          sessionError ?? new Error('Auth session missing or does not match the account')
+        );
+        setSyncError(info.message);
+        setSyncStatus(info.offline ? 'offline' : 'error');
         setPendingSyncCount(countSyncTasksForUser(uid));
         return;
       }
@@ -1003,14 +1041,16 @@ function MainApp() {
   const handleManualSync = useCallback(async () => {
     if (!user || !supabase) return;
     setSyncStatus('syncing');
-    const { data, error } = await supabase.auth.refreshSession();
-    if (error) {
-      const info = classifySyncFailure(error);
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || !sessionData.session) {
+      const info = classifySyncFailure(
+        sessionError ?? new Error('Auth session missing - vui lòng đăng xuất và đăng nhập lại')
+      );
       setSyncError(info.message);
       setSyncStatus(info.offline ? 'offline' : 'error');
       return;
     }
-    if (!data.session || data.session.user.id !== user.uid) {
+    if (sessionData.session.user.id !== user.uid) {
       setSyncError('Không tìm thấy phiên Supabase hợp lệ. Hãy đăng xuất rồi đăng nhập lại.');
       setSyncStatus('error');
       return;
