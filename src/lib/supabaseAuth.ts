@@ -4,12 +4,14 @@ import {
   ADMIN_EMAIL,
   formatSupabaseAuthError,
   getAuthRedirectUrl,
+  isSyntheticUsernameEmail,
   isValidEmail,
   isValidUsername,
   setRememberMePreference,
   supabase,
   SUPABASE_ANON_KEY,
   SUPABASE_URL,
+  usernameToInternalEmail,
 } from './supabase';
 
 export function mapSupabaseUserToAppUser(
@@ -22,8 +24,10 @@ export function mapSupabaseUserToAppUser(
   } | null
 ): AppUser | null {
   if (!u) return null;
-  const email = u.email ?? null;
-  const emailVerified = Boolean(u.email_confirmed_at);
+  const rawEmail = u.email ?? null;
+  const syntheticEmail = isSyntheticUsernameEmail(rawEmail);
+  const email = syntheticEmail ? null : rawEmail;
+  const emailVerified = !syntheticEmail && Boolean(u.email_confirmed_at);
   const role: 'student' | 'admin' =
     profileRow?.role === 'admin' ||
     (emailVerified && email && email.toLowerCase() === ADMIN_EMAIL)
@@ -31,21 +35,22 @@ export function mapSupabaseUserToAppUser(
       : 'student';
 
   const meta = (u.user_metadata ?? {}) as Record<string, unknown>;
+  const username =
+    (typeof profileRow?.username === 'string' && profileRow.username.trim()) ||
+    (typeof meta.username === 'string' && meta.username.trim()) ||
+    (syntheticEmail && rawEmail ? rawEmail.split('@')[0] : null);
+
   const displayName =
     (typeof profileRow?.full_name === 'string' && profileRow.full_name.trim()) ||
     (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
     (typeof meta.name === 'string' && meta.name.trim()) ||
+    username ||
     (email ? email.split('@')[0] : 'Học viên THCS Bình Thắng');
 
   const photoURL =
     (typeof profileRow?.avatar_url === 'string' && profileRow.avatar_url.trim()) ||
     (typeof meta.avatar_url === 'string' && meta.avatar_url.trim()) ||
     (typeof meta.picture === 'string' && meta.picture.trim()) ||
-    null;
-
-  const username =
-    (typeof profileRow?.username === 'string' && profileRow.username.trim()) ||
-    (typeof meta.username === 'string' && meta.username.trim()) ||
     null;
 
   return {
@@ -56,7 +61,7 @@ export function mapSupabaseUserToAppUser(
     username,
     role,
     emailVerified,
-    provider: u.app_metadata?.provider ?? 'email',
+    provider: u.app_metadata?.provider ?? 'username',
   };
 }
 
@@ -119,11 +124,8 @@ export async function checkUsernameAvailable(
 }
 
 export interface RegisterPayload {
-  fullName: string;
   username: string;
-  email: string;
   password: string;
-  grade?: 6 | 7 | 8 | 9 | null;
 }
 
 export async function registerWithSupabase(payload: RegisterPayload): Promise<{
@@ -133,41 +135,43 @@ export async function registerWithSupabase(payload: RegisterPayload): Promise<{
   if (!supabase) {
     throw new Error('Supabase chưa được cấu hình (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
   }
-  const cleanName = payload.fullName.trim();
   const cleanUsername = payload.username.trim().toLowerCase();
-  const cleanEmail = payload.email.trim().toLowerCase();
 
-  if (!cleanName || cleanName.length < 2) {
-    throw new Error('Vui lòng nhập họ và tên đầy đủ.');
-  }
   if (!isValidUsername(cleanUsername)) {
-    throw new Error('Tên tài khoản gồm 3–30 ký tự: chữ thường không dấu, số, dấu . _ -');
+    throw new Error('Tên đăng nhập gồm 3–30 ký tự: chữ thường không dấu, số, dấu . _ -');
   }
-  if (!isValidEmail(cleanEmail)) {
-    throw new Error('Địa chỉ email không hợp lệ.');
+  if (!payload.password || payload.password.length < 6) {
+    throw new Error('Mật khẩu cần ít nhất 6 ký tự.');
   }
 
-  // Server-side uniqueness check via Edge Function (no PII exposed)
+  // Server-side uniqueness check via Edge Function if deployed (no PII exposed)
   const check = await checkUsernameAvailable(cleanUsername);
   if (!check.available && check.reason) {
     throw new Error(check.reason);
   }
 
+  const internalEmail = usernameToInternalEmail(cleanUsername);
   setRememberMePreference(true);
   const { data, error } = await supabase.auth.signUp({
-    email: cleanEmail,
+    email: internalEmail,
     password: payload.password,
     options: {
-      emailRedirectTo: getAuthRedirectUrl(),
       data: {
-        full_name: cleanName,
+        full_name: cleanUsername,
         username: cleanUsername,
-        grade: payload.grade ?? undefined,
       },
     },
   });
 
   if (error) {
+    const lower = error.message.toLowerCase();
+    if (
+      lower.includes('user already registered') ||
+      lower.includes('already exists') ||
+      lower.includes('database error saving new user')
+    ) {
+      throw new Error('Tên đăng nhập này đã được sử dụng. Vui lòng chọn tên đăng nhập khác.');
+    }
     throw new Error(formatSupabaseAuthError(error));
   }
 
@@ -177,9 +181,11 @@ export async function registerWithSupabase(payload: RegisterPayload): Promise<{
 }
 
 /**
- * Signs in with EITHER email OR username + password:
+ * Signs in with EITHER username OR email + password:
  * - Email goes directly to Supabase Auth `signInWithPassword`.
- * - Username goes strictly to server-side `username-login` Edge Function (rate-limited, zero email exposure).
+ * - Username tries direct Supabase Auth (`username@accounts.thcsbinhthang.vn`) first so
+ *   newly registered 2-field accounts work immediately without requiring Edge Functions,
+ *   then falls back to the `username-login` Edge Function for older real-email accounts.
  */
 export async function signInWithIdentifierPassword(
   identifier: string,
@@ -191,7 +197,7 @@ export async function signInWithIdentifierPassword(
   }
   const cleanId = identifier.trim();
   if (!cleanId || !password) {
-    throw new Error('Vui lòng nhập tên tài khoản/email và mật khẩu.');
+    throw new Error('Vui lòng nhập tên đăng nhập/email và mật khẩu.');
   }
 
   setRememberMePreference(rememberMe);
@@ -213,45 +219,64 @@ export async function signInWithIdentifierPassword(
     return appUser;
   }
 
-  // Case 2: Username + password (strictly verified on server via Edge Function)
+  // Case 2: Username + password
   const cleanUsername = cleanId.toLowerCase();
   if (!isValidUsername(cleanUsername)) {
-    throw new Error('Tên tài khoản hoặc mật khẩu không đúng.');
+    throw new Error('Tên đăng nhập hoặc mật khẩu không đúng.');
   }
 
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/username-login`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: SUPABASE_ANON_KEY,
-      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-    },
-    body: JSON.stringify({ username: cleanUsername, password }),
-  }).catch(() => {
-    throw new Error(
-      'Không thể kết nối tới Edge Function đăng nhập bằng username. Hãy chắc chắn đã deploy hàm "username-login" trên Supabase hoặc đăng nhập tạm bằng email.'
-    );
+  // 2a. Try direct Supabase Auth with internal synthetic email (new username-only accounts)
+  const internalEmail = usernameToInternalEmail(cleanUsername);
+  const { data: directData, error: directErr } = await supabase.auth.signInWithPassword({
+    email: internalEmail,
+    password,
   });
-
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || !body?.session?.access_token || !body?.session?.refresh_token) {
+  if (!directErr && directData.user) {
+    const appUser = await fetchAppUserWithProfile(directData.user);
+    if (!appUser) throw new Error('Không thể tải thông tin tài khoản.');
+    return appUser;
+  }
+  if (directErr?.message?.toLowerCase().includes('email not confirmed')) {
     throw new Error(
-      typeof body?.error === 'string' && body.error
-        ? body.error
-        : 'Tên tài khoản hoặc mật khẩu không đúng.'
+      'Tài khoản này chưa được kích hoạt vì Supabase đang bật "Confirm email". Hãy tắt mục Confirm email trong Supabase Dashboard → Authentication → Providers → Email.'
     );
   }
 
-  const { data: sessData, error: sessErr } = await supabase.auth.setSession({
-    access_token: body.session.access_token,
-    refresh_token: body.session.refresh_token,
-  });
-  if (sessErr || !sessData.user) {
-    throw new Error(formatSupabaseAuthError(sessErr));
+  // 2b. Backward-compatible fallback for older accounts registered with a real email + username
+  try {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/username-login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      },
+      body: JSON.stringify({ username: cleanUsername, password }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body?.session?.access_token && body?.session?.refresh_token) {
+      const { data: sessData, error: sessErr } = await supabase.auth.setSession({
+        access_token: body.session.access_token,
+        refresh_token: body.session.refresh_token,
+      });
+      if (sessErr || !sessData.user) {
+        throw new Error(formatSupabaseAuthError(sessErr));
+      }
+      const appUser = await fetchAppUserWithProfile(sessData.user);
+      if (!appUser) throw new Error('Không thể khôi phục phiên đăng nhập.');
+      return appUser;
+    }
+    if (res.status === 429 && typeof body?.error === 'string') {
+      throw new Error(body.error);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('quá nhiều lần')) {
+      throw err;
+    }
+    // Edge Function not deployed or network unreachable -> fall through to generic invalid message
   }
-  const appUser = await fetchAppUserWithProfile(sessData.user);
-  if (!appUser) throw new Error('Không thể khôi phục phiên đăng nhập.');
-  return appUser;
+
+  throw new Error('Tên đăng nhập hoặc mật khẩu không đúng.');
 }
 
 export async function signInWithGoogleSupabase(): Promise<void> {

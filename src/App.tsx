@@ -1203,8 +1203,8 @@ function MainApp() {
     try {
       const res = await registerWithSupabase(payload);
       if (res.needsEmailConfirmation) {
-        setAuthSuccess(
-          'Đăng ký thành công! Vui lòng mở hộp thư email (kể cả mục Spam) để xác nhận tài khoản trước khi đăng nhập.'
+        setAuthError(
+          'Tài khoản đã được lưu nhưng Supabase đang bật "Confirm email" nên chưa tự đăng nhập được. Hãy vào Supabase Dashboard → Authentication → Providers → Email và TẮT "Confirm email", sau đó thử đăng nhập lại.'
         );
         setAuthModalMode('login');
       } else {

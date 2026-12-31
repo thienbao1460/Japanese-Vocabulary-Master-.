@@ -158,8 +158,28 @@ export function isAdminUser(user: AppUser | null | undefined): boolean {
   );
 }
 
+export const USERNAME_AUTH_DOMAIN = (
+  import.meta.env.VITE_USERNAME_AUTH_DOMAIN || 'accounts.thcsbinhthang.vn'
+)
+  .trim()
+  .toLowerCase();
+
 export function isValidUsername(username: string): boolean {
   return /^[a-z0-9._-]{3,30}$/.test(username.trim().toLowerCase());
+}
+
+/**
+ * Maps a validated username to a deterministic internal address used strictly
+ * inside Supabase Auth so students can register & sign in with ONLY username + password
+ * while Supabase Auth securely hashes and verifies passwords.
+ */
+export function usernameToInternalEmail(username: string): string {
+  return `${username.trim().toLowerCase()}@${USERNAME_AUTH_DOMAIN}`;
+}
+
+export function isSyntheticUsernameEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  return email.toLowerCase().endsWith(`@${USERNAME_AUTH_DOMAIN}`);
 }
 
 export function isValidEmail(email: string): boolean {

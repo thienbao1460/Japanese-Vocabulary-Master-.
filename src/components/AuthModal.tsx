@@ -17,7 +17,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { AppUser, ThcsGrade } from '../types';
+import { AppUser } from '../types';
 import {
   evaluatePasswordStrength,
   getRememberMePreference,
@@ -122,15 +122,10 @@ export function AuthModal({
   const [rememberMe, setRememberMe] = useState(getRememberMePreference);
   const [showLoginPw, setShowLoginPw] = useState(false);
 
-  // Register fields
-  const [regFullName, setRegFullName] = useState('');
+  // Register fields (strictly 2 fields: username & password)
   const [regUsername, setRegUsername] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regGrade, setRegGrade] = useState<ThcsGrade | ''>('');
   const [regPassword, setRegPassword] = useState('');
-  const [regConfirm, setRegConfirm] = useState('');
   const [showRegPw, setShowRegPw] = useState(false);
-  const [showRegConfirm, setShowRegConfirm] = useState(false);
   const [usernameCheckState, setUsernameCheckState] = useState<'idle' | 'checking' | 'ok' | 'taken'>('idle');
   const [usernameCheckMsg, setUsernameCheckMsg] = useState('');
 
@@ -203,37 +198,20 @@ export function AuthModal({
     setLocalError('');
     onClearMessages?.();
 
-    const cleanName = regFullName.trim();
     const cleanUsername = regUsername.trim().toLowerCase();
-    const cleanEmail = regEmail.trim().toLowerCase();
 
-    if (!cleanName || cleanName.length < 2) {
-      setLocalError('Vui lòng nhập họ và tên đầy đủ.');
-      return;
-    }
     if (!isValidUsername(cleanUsername)) {
-      setLocalError('Tên tài khoản gồm 3–30 ký tự: chữ thường không dấu, số, dấu . _ -');
+      setLocalError('Tên đăng nhập gồm 3–30 ký tự: chữ thường không dấu, số, dấu . _ -');
       return;
     }
-    if (!isValidEmail(cleanEmail)) {
-      setLocalError('Địa chỉ email không hợp lệ.');
-      return;
-    }
-    if (!isPasswordAcceptable(regPassword)) {
-      setLocalError('Mật khẩu cần ít nhất 8 ký tự, gồm chữ thường và chữ hoa/số/ký tự đặc biệt.');
-      return;
-    }
-    if (regPassword !== regConfirm) {
-      setLocalError('Hai lần nhập mật khẩu chưa trùng khớp.');
+    if (!regPassword || regPassword.length < 6) {
+      setLocalError('Mật khẩu cần ít nhất 6 ký tự.');
       return;
     }
 
     await onRegister({
-      fullName: cleanName,
       username: cleanUsername,
-      email: cleanEmail,
       password: regPassword,
-      grade: regGrade === '' ? null : regGrade,
     });
   };
 
@@ -468,7 +446,8 @@ export function AuthModal({
                   {user.displayName || 'Học viên THCS Bình Thắng'}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  {user.username ? `@${user.username} · ` : ''}
+                  {user.username ? `@${user.username}` : ''}
+                  {user.username && user.email ? ' · ' : ''}
                   {user.email || ''}
                 </div>
                 <div className="text-[10px] text-slate-400 dark:text-slate-500 font-mono truncate mt-0.5">
@@ -639,27 +618,13 @@ export function AuthModal({
             )}
 
             {mode === 'register' && (
-              <form onSubmit={handleRegisterSubmit} className="space-y-3">
+              <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Họ và tên <span className="text-rose-500">*</span>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Tên đăng nhập <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="text"
-                    value={regFullName}
-                    onChange={(e) => setRegFullName(e.target.value)}
-                    required
-                    maxLength={80}
-                    placeholder="Nguyễn Văn A"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Tên tài khoản (Username) <span className="text-rose-500">*</span>
-                    </label>
+                  <div className="relative">
+                    <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={regUsername}
@@ -669,65 +634,30 @@ export function AuthModal({
                         setUsernameCheckMsg('');
                       }}
                       onBlur={() => void handleUsernameBlur()}
+                      autoComplete="username"
                       required
                       maxLength={30}
-                      placeholder="nguyenvana_6a"
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
+                      placeholder="vd: nguyenvana_6a"
+                      className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
                     />
-                    {usernameCheckMsg && (
-                      <p
-                        className={`text-[11px] mt-1 ${
-                          usernameCheckState === 'ok'
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : usernameCheckState === 'taken'
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-slate-500'
-                        }`}
-                      >
-                        {usernameCheckMsg}
-                      </p>
-                    )}
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Lớp
-                    </label>
-                    <select
-                      value={regGrade}
-                      onChange={(e) =>
-                        setRegGrade(e.target.value ? (Number(e.target.value) as ThcsGrade) : '')
-                      }
-                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
+                  {usernameCheckMsg && (
+                    <p
+                      className={`text-[11px] mt-1 ${
+                        usernameCheckState === 'ok'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : usernameCheckState === 'taken'
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-500'
+                      }`}
                     >
-                      <option value="">Chọn</option>
-                      <option value="6">Lớp 6</option>
-                      <option value="7">Lớp 7</option>
-                      <option value="8">Lớp 8</option>
-                      <option value="9">Lớp 9</option>
-                    </select>
-                  </div>
+                      {usernameCheckMsg}
+                    </p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Email <span className="text-rose-500">*</span>
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="email"
-                      value={regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      autoComplete="email"
-                      required
-                      placeholder="hocsinh@gmail.com"
-                      className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Mật khẩu <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
@@ -738,8 +668,8 @@ export function AuthModal({
                       onChange={(e) => setRegPassword(e.target.value)}
                       autoComplete="new-password"
                       required
-                      placeholder="Ít nhất 8 ký tự (chữ hoa/số/ký tự)"
-                      className="w-full pl-9 pr-10 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
+                      placeholder="Tối thiểu 6 ký tự"
+                      className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
                     />
                     <button
                       type="button"
@@ -751,37 +681,6 @@ export function AuthModal({
                     </button>
                   </div>
                   {renderStrengthBar(regStrength)}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Nhập lại mật khẩu <span className="text-rose-500">*</span>
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showRegConfirm ? 'text' : 'password'}
-                      value={regConfirm}
-                      onChange={(e) => setRegConfirm(e.target.value)}
-                      autoComplete="new-password"
-                      required
-                      placeholder="Nhập lại giống mật khẩu trên"
-                      className="w-full pl-9 pr-10 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowRegConfirm((v) => !v)}
-                      aria-label="Hiện/ẩn mật khẩu xác nhận"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      {showRegConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                  {regConfirm && regPassword !== regConfirm && (
-                    <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">
-                      Mật khẩu nhập lại chưa khớp.
-                    </p>
-                  )}
                 </div>
 
                 <button
@@ -830,8 +729,8 @@ export function AuthModal({
               </form>
             )}
 
-            {/* Google Sign-In Divider & Button */}
-            {mode !== 'forgot' && (
+            {/* Google Sign-In Divider & Button (login view only so registration stays strictly 2 fields) */}
+            {mode === 'login' && (
               <>
                 <div className="relative flex items-center py-1">
                   <div className="flex-grow border-t border-slate-200 dark:border-slate-700" />
