@@ -482,11 +482,14 @@ export async function syncProfileSupabase(uid: string, profile: UserProfile): Pr
   });
 }
 
-export async function saveUserProgressSupabase(uid: string, progress: VocabProgress): Promise<void> {
-  if (!supabase || !uid) return;
-  const vocabId = safeId(progress.vocabId, 'v');
-  const { error } = await supabase.from('vocabulary_progress').upsert(
-    {
+export async function saveUserProgressBatchSupabase(
+  uid: string,
+  items: VocabProgress[]
+): Promise<void> {
+  if (!supabase || !uid || items.length === 0) return;
+  const rows = items.map((progress) => {
+    const vocabId = safeId(progress.vocabId, 'v');
+    return {
       id: `${uid}_${vocabId}`,
       user_id: uid,
       vocabulary_id: vocabId,
@@ -497,39 +500,62 @@ export async function saveUserProgressSupabase(uid: string, progress: VocabProgr
       wrong_count: toSafeInt(progress.wrongCount, 0, 1000000),
       last_reviewed_at: progress.lastReviewedAt ? new Date(progress.lastReviewedAt).toISOString() : null,
       client_updated_at: toSafeInt(progress.updatedAt || Date.now(), 0, 9999999999999),
-    },
-    { onConflict: 'user_id,vocabulary_id' }
-  );
+    };
+  });
+  const { error } = await supabase
+    .from('vocabulary_progress')
+    .upsert(rows, { onConflict: 'user_id,vocabulary_id' });
+  if (error) throw new Error(error.message);
+}
+
+export async function saveUserProgressSupabase(uid: string, progress: VocabProgress): Promise<void> {
+  return saveUserProgressBatchSupabase(uid, [progress]);
+}
+
+export async function saveQuizResultsBatchSupabase(
+  uid: string,
+  items: QuizResult[]
+): Promise<void> {
+  if (!supabase || !uid || items.length === 0) return;
+  const rows = items.map((quiz) => {
+    const id = safeId(quiz.id, 'q');
+    return {
+      id,
+      user_id: uid,
+      quiz_id: id,
+      deck_id: safeId(quiz.deckId || 'all', 'deck'),
+      title: truncate(quiz.title, 160),
+      difficulty: quiz.difficulty,
+      total_questions: Math.max(1, Math.floor(quiz.totalQuestions)),
+      score: toSafeInt(quiz.score, 0, 100),
+      correct_answers: toSafeInt(quiz.correctCount, 0, 5000),
+      wrong_answers: toSafeInt(quiz.wrongCount, 0, 5000),
+      duration_seconds: toSafeInt(quiz.durationSeconds, 0, 86400),
+      time_limit_minutes: toSafeInt(quiz.timeLimitMinutes, 0, 300),
+      wrong_items: quiz.wrongItems.slice(0, 40),
+      completed_at: new Date(quiz.createdAt || Date.now()).toISOString(),
+    };
+  });
+  const { error } = await supabase.from('quiz_history').upsert(rows);
   if (error) throw new Error(error.message);
 }
 
 export async function saveQuizResultSupabase(uid: string, quiz: QuizResult): Promise<void> {
-  if (!supabase || !uid) return;
-  const id = safeId(quiz.id, 'q');
-  const { error } = await supabase.from('quiz_history').upsert({
-    id,
-    user_id: uid,
-    quiz_id: id,
-    deck_id: safeId(quiz.deckId || 'all', 'deck'),
-    title: truncate(quiz.title, 160),
-    difficulty: quiz.difficulty,
-    total_questions: Math.max(1, Math.floor(quiz.totalQuestions)),
-    score: toSafeInt(quiz.score, 0, 100),
-    correct_answers: toSafeInt(quiz.correctCount, 0, 5000),
-    wrong_answers: toSafeInt(quiz.wrongCount, 0, 5000),
-    duration_seconds: toSafeInt(quiz.durationSeconds, 0, 86400),
-    time_limit_minutes: toSafeInt(quiz.timeLimitMinutes, 0, 300),
-    wrong_items: quiz.wrongItems.slice(0, 40),
-    completed_at: new Date(quiz.createdAt || Date.now()).toISOString(),
-  });
-  if (error) throw new Error(error.message);
+  return saveQuizResultsBatchSupabase(uid, [quiz]);
 }
 
-export async function saveActivitySupabase(uid: string, activity: ActivityEvent): Promise<void> {
-  if (!supabase || !uid) return;
-  const dedupe = safeId(activity.dedupeKey || activity.id, 'act');
-  const { error } = await supabase.from('activity_events').upsert(
-    {
+export async function saveActivitiesBatchSupabase(
+  uid: string,
+  items: ActivityEvent[]
+): Promise<void> {
+  if (!supabase || !uid || items.length === 0) return;
+  const seen = new Set<string>();
+  const rows = [];
+  for (const activity of items) {
+    const dedupe = safeId(activity.dedupeKey || activity.id, 'act');
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+    rows.push({
       id: `${uid}_${dedupe}`,
       user_id: uid,
       dedupe_key: dedupe,
@@ -538,10 +564,17 @@ export async function saveActivitySupabase(uid: string, activity: ActivityEvent)
       xp_earned: toSafeInt(activity.xpEarned, 0, 500),
       date_key: truncate(activity.dateKey, 12),
       created_at: new Date(activity.createdAt || Date.now()).toISOString(),
-    },
-    { onConflict: 'user_id,dedupe_key' }
-  );
+    });
+  }
+  if (rows.length === 0) return;
+  const { error } = await supabase
+    .from('activity_events')
+    .upsert(rows, { onConflict: 'user_id,dedupe_key' });
   if (error) throw new Error(error.message);
+}
+
+export async function saveActivitySupabase(uid: string, activity: ActivityEvent): Promise<void> {
+  return saveActivitiesBatchSupabase(uid, [activity]);
 }
 
 /**
@@ -568,8 +601,12 @@ export async function savePlatformSettingsSupabase(
     client_updated_at: safeTs,
   });
 
-  // Best-effort sync to normalized relational tables so dashboards/SQL queries always match
-  if (parsedState) {
+  // Best-effort projections to normalized relational tables run in parallel in the background
+  // so they NEVER block sync completion or trigger unnecessary profiles realtime echoes.
+  if (parsedState && supabase) {
+    const client = supabase;
+    const backgroundTasks: PromiseLike<unknown>[] = [];
+
     const lessonRows = (parsedState.completedThcsLessons ?? []).slice(0, 200).map((lessonId) => {
       const m = lessonId.match(/g([6-9])/i);
       const grade = m ? Number(m[1]) : parsedState.memberGrade;
@@ -583,10 +620,9 @@ export async function savePlatformSettingsSupabase(
       };
     });
     if (lessonRows.length > 0) {
-      await supabase
-        .from('learning_progress')
-        .upsert(lessonRows, { onConflict: 'user_id,lesson_id' })
-        .then(() => undefined, () => undefined);
+      backgroundTasks.push(
+        client.from('learning_progress').upsert(lessonRows, { onConflict: 'user_id,lesson_id' })
+      );
     }
 
     const kanjiSet = new Set([
@@ -601,10 +637,9 @@ export async function savePlatformSettingsSupabase(
       bookmarked: (parsedState.kanjiBookmarks ?? []).includes(k),
     }));
     if (kanjiRows.length > 0) {
-      await supabase
-        .from('kanji_progress')
-        .upsert(kanjiRows, { onConflict: 'user_id,kanji_id' })
-        .then(() => undefined, () => undefined);
+      backgroundTasks.push(
+        client.from('kanji_progress').upsert(kanjiRows, { onConflict: 'user_id,kanji_id' })
+      );
     }
 
     const grammarRows = (parsedState.grammarBookmarks ?? []).slice(0, 300).map((gId) => ({
@@ -615,18 +650,13 @@ export async function savePlatformSettingsSupabase(
       bookmarked: true,
     }));
     if (grammarRows.length > 0) {
-      await supabase
-        .from('grammar_progress')
-        .upsert(grammarRows, { onConflict: 'user_id,grammar_id' })
-        .then(() => undefined, () => undefined);
+      backgroundTasks.push(
+        client.from('grammar_progress').upsert(grammarRows, { onConflict: 'user_id,grammar_id' })
+      );
     }
 
-    if (parsedState.memberGrade) {
-      await supabase
-        .from('profiles')
-        .update({ grade: parsedState.memberGrade })
-        .eq('id', uid)
-        .then(() => undefined, () => undefined);
+    if (backgroundTasks.length > 0) {
+      void Promise.allSettled(backgroundTasks);
     }
   }
 

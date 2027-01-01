@@ -35,6 +35,7 @@ import {
 import { AppTab, AppUser, CustomAppearance, ThemePreset, UserComputedStats, UserProfile } from '../types';
 import { DEFAULT_AVATAR_URL } from '../lib/storage';
 import { resolveWallpaperSrc } from '../lib/appearancePresets';
+import { resolveAccountDisplayName } from '../lib/syncEngine';
 
 interface LayoutShellProps {
   activeTab: AppTab;
@@ -293,13 +294,7 @@ export function LayoutShell({
           />
           <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-              {user
-                ? (user.displayName &&
-                    user.displayName !== 'Học viên tiếng Nhật' &&
-                    user.displayName !== 'Học viên'
-                    ? user.displayName
-                    : user.username || profile.displayName)
-                : profile.displayName}
+              {resolveAccountDisplayName(user, profile.displayName)}
             </div>
             <div className="text-[11px] text-[var(--text-secondary)] truncate flex items-center gap-1">
               {isAdmin && <ShieldCheck className="w-3 h-3 text-[var(--accent)] shrink-0" />}

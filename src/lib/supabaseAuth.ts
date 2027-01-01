@@ -13,6 +13,7 @@ import {
   SUPABASE_URL,
   usernameToInternalEmail,
 } from './supabase';
+import { isPlaceholderDisplayName } from './syncEngine';
 
 function parseThcsGrade(raw: unknown): ThcsGrade | null {
   const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
@@ -46,11 +47,8 @@ export function mapSupabaseUserToAppUser(
     (typeof meta.username === 'string' && meta.username.trim()) ||
     (syntheticEmail && rawEmail ? rawEmail.split('@')[0] : null);
 
-  const isPlaceholderName = (v: unknown): boolean => {
-    if (typeof v !== 'string') return true;
-    const t = v.trim();
-    return !t || t === 'Học viên tiếng Nhật' || t === 'Học viên';
-  };
+  const isPlaceholderName = (v: unknown): boolean =>
+    typeof v !== 'string' || isPlaceholderDisplayName(v);
 
   const displayName =
     (!isPlaceholderName(profileRow?.full_name) ? String(profileRow?.full_name).trim() : '') ||
@@ -144,7 +142,10 @@ export interface RegisterPayload {
   grade: ThcsGrade;
 }
 
-export async function registerWithSupabase(payload: RegisterPayload): Promise<{
+export async function registerWithSupabase(
+  payload: RegisterPayload,
+  onAuthenticated?: (instantUser: AppUser) => void
+): Promise<{
   user: AppUser | null;
   needsEmailConfirmation: boolean;
 }> {
@@ -196,11 +197,23 @@ export async function registerWithSupabase(payload: RegisterPayload): Promise<{
     throw new Error(formatSupabaseAuthError(error));
   }
 
+  // Switch UI immediately using auth session metadata before any profiles DB roundtrip
+  if (data.session && data.user) {
+    const instantUser = mapSupabaseUserToAppUser(data.user, {
+      full_name: cleanUsername,
+      username: cleanUsername,
+      grade: safeGrade,
+    });
+    if (instantUser) {
+      onAuthenticated?.({ ...instantUser, username: instantUser.username || cleanUsername, grade: safeGrade });
+    }
+  }
+
   // Best-effort ensure public.profiles.grade is persisted immediately when session is active
   if (data.session && data.user) {
     await supabase
       .from('profiles')
-      .update({ grade: safeGrade })
+      .update({ grade: safeGrade, full_name: cleanUsername })
       .eq('id', data.user.id)
       .then(() => undefined, () => undefined);
   }
@@ -220,7 +233,8 @@ export async function registerWithSupabase(payload: RegisterPayload): Promise<{
 export async function signInWithIdentifierPassword(
   identifier: string,
   password: string,
-  rememberMe = true
+  rememberMe = true,
+  onAuthenticated?: (instantUser: AppUser) => void
 ): Promise<AppUser> {
   if (!supabase) {
     throw new Error('Supabase chưa được cấu hình (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
@@ -244,6 +258,8 @@ export async function signInWithIdentifierPassword(
     if (error || !data.user) {
       throw new Error(formatSupabaseAuthError(error));
     }
+    const instantUser = mapSupabaseUserToAppUser(data.user);
+    if (instantUser) onAuthenticated?.(instantUser);
     const appUser = await fetchAppUserWithProfile(data.user);
     if (!appUser) throw new Error('Không thể tải thông tin tài khoản.');
     return appUser;
@@ -262,6 +278,13 @@ export async function signInWithIdentifierPassword(
     password,
   });
   if (!directErr && directData.user) {
+    const instantUser = mapSupabaseUserToAppUser(directData.user, { username: cleanUsername });
+    if (instantUser) {
+      onAuthenticated?.({
+        ...instantUser,
+        username: instantUser.username || cleanUsername,
+      });
+    }
     const appUser = await fetchAppUserWithProfile(directData.user);
     if (!appUser) throw new Error('Không thể tải thông tin tài khoản.');
     return appUser;
@@ -291,6 +314,13 @@ export async function signInWithIdentifierPassword(
       });
       if (sessErr || !sessData.user) {
         throw new Error(formatSupabaseAuthError(sessErr));
+      }
+      const instantUser = mapSupabaseUserToAppUser(sessData.user, { username: cleanUsername });
+      if (instantUser) {
+        onAuthenticated?.({
+          ...instantUser,
+          username: instantUser.username || cleanUsername,
+        });
       }
       const appUser = await fetchAppUserWithProfile(sessData.user);
       if (!appUser) throw new Error('Không thể khôi phục phiên đăng nhập.');

@@ -34,6 +34,7 @@ import {
 } from './lib/supabase';
 import {
   fetchAppUserWithProfile,
+  mapSupabaseUserToAppUser,
   RegisterPayload,
   registerWithSupabase,
   sendPasswordResetEmail,
@@ -63,9 +64,12 @@ import {
   publishDeckSupabase as publishDeckToPublic,
   publishGrammarBatchSupabase as publishGrammarBatchToPublic,
   publishVocabBatchSupabase as publishVocabBatchToPublic,
+  saveActivitiesBatchSupabase as saveActivitiesBatchCloud,
   saveActivitySupabase as saveActivityCloud,
   savePlatformSettingsSupabase as savePlatformSettingsCloud,
+  saveQuizResultsBatchSupabase as saveQuizResultsBatchCloud,
   saveQuizResultSupabase as saveQuizResultCloud,
+  saveUserProgressBatchSupabase as saveUserProgressBatchCloud,
   saveUserProgressSupabase as saveUserProgressCloud,
   subscribeUserRealtimeSupabase,
   syncMyLeaderboardSupabase as syncMyLeaderboardEntry,
@@ -76,6 +80,7 @@ import { firebaseEnabled as legacyFirebaseAvailable } from './lib/firebase';
 import {
   countSyncTasksForUser,
   enqueueSyncTask,
+  isPlaceholderDisplayName,
   loadSyncQueue,
   mergeActivities,
   mergePlatformStates,
@@ -83,6 +88,7 @@ import {
   mergeProgressMaps,
   mergeQuizzes,
   removeSyncTask,
+  resolveAccountDisplayName,
   serializePlatformForCloud,
   SyncQueueTask,
   SyncStatus,
@@ -190,6 +196,7 @@ function MainApp() {
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
 
   const hydratedUidRef = useRef<string | null>(null);
+  const inFlightHydrationUidRef = useRef<string | null>(null);
   const hasHydratedCloudRef = useRef(false);
   const applyingRemotePlatformRef = useRef(false);
   const lastRemotePlatformJsonRef = useRef<string>('');
@@ -197,6 +204,7 @@ function MainApp() {
   const isFlushingQueueRef = useRef(false);
   const snapshotUnsubsRef = useRef<Array<() => void>>([]);
 
+  const userRef = useRef<AppUser | null>(user);
   const awardedKeysRef = useRef<Set<string>>(new Set(initialLocal.awardedKeys));
   const profileRef = useRef<UserProfile>(profile);
   const progressMapRef = useRef<Record<string, VocabProgress>>(progressMap);
@@ -205,6 +213,10 @@ function MainApp() {
   const platformStateRef = useRef<PlatformLocalState>(platformState);
   const rawVocabRef = useRef<VocabItem[]>(rawVocab);
   const grammarRef = useRef<GrammarSection[]>(grammar);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const isAdmin = useMemo(() => isAdminUser(user), [user]);
 
@@ -316,16 +328,8 @@ function MainApp() {
 
   const LAST_ACTIVE_UID_KEY = 'jvm_last_active_uid_v1';
 
-  const getPreferredAccountName = (targetUser: AppUser): string => {
-    const isPlaceholder = (v: string | null | undefined) => {
-      const t = (v ?? '').trim();
-      return !t || t === 'Học viên tiếng Nhật' || t === 'Học viên';
-    };
-    if (!isPlaceholder(targetUser.displayName)) return targetUser.displayName!.trim();
-    if (targetUser.username?.trim()) return targetUser.username.trim();
-    if (targetUser.email) return targetUser.email.split('@')[0];
-    return 'Học viên tiếng Nhật';
-  };
+  const getPreferredAccountName = (targetUser: AppUser): string =>
+    resolveAccountDisplayName(targetUser);
 
   const resetLocalPersonalState = useCallback(
     (nextUser: AppUser | null) => {
@@ -376,8 +380,9 @@ function MainApp() {
   );
 
   const switchToAccountImmediate = useCallback(
-    (nextUser: AppUser) => {
-      const preferredName = getPreferredAccountName(nextUser);
+    (nextUser: AppUser, source: 'auth' | 'profile' = 'auth') => {
+      const prevUser = userRef.current;
+      const isSameActiveUser = prevUser?.uid === nextUser.uid;
       let prevUid: string | null = null;
       try {
         prevUid = localStorage.getItem(LAST_ACTIVE_UID_KEY);
@@ -385,33 +390,68 @@ function MainApp() {
         prevUid = null;
       }
 
+      // If this exact account is already active and an unenriched auth event (TOKEN_REFRESHED,
+      // INITIAL_SESSION, SIGNED_IN) arrives, do NOT overwrite the settled displayName with metadata.
+      if (isSameActiveUser && source === 'auth') {
+        return;
+      }
+
+      const preferredName = getPreferredAccountName(nextUser);
+
       if (prevUid !== nextUser.uid) {
         // Different account (or transitioning from guest): wipe stale local personal state first
-        // so the sidebar AND Profile page switch immediately to this account's name with zero leak.
+        // so the sidebar, Dashboard, AND Profile page switch immediately with zero leak.
+        hydratedUidRef.current = null;
+        inFlightHydrationUidRef.current = null;
+        hasHydratedCloudRef.current = false;
         resetLocalPersonalState(nextUser);
       } else {
-        // Same account reload: still guarantee sidebar/profile show real name right away
         const curName = profileRef.current.displayName?.trim() ?? '';
-        if (!curName || curName === 'Học viên tiếng Nhật' || curName === 'Học viên') {
+        const shouldRefreshName =
+          isPlaceholderDisplayName(curName) ||
+          profileRef.current.updatedAt === 0 ||
+          (source === 'profile' && !isPlaceholderDisplayName(preferredName) && curName !== preferredName && prevUser?.displayName !== preferredName);
+        const shouldRefreshAvatar =
+          (!profileRef.current.avatarUrl || profileRef.current.avatarUrl === DEFAULT_AVATAR_URL) &&
+          Boolean(nextUser.photoURL);
+        if ((shouldRefreshName && curName !== preferredName) || shouldRefreshAvatar) {
           const updatedProfile: UserProfile = {
             ...profileRef.current,
-            displayName: preferredName,
-            avatarUrl:
-              (!profileRef.current.avatarUrl || profileRef.current.avatarUrl === DEFAULT_AVATAR_URL) &&
-              nextUser.photoURL
-                ? nextUser.photoURL
-                : profileRef.current.avatarUrl,
+            displayName: shouldRefreshName ? preferredName : profileRef.current.displayName,
+            avatarUrl: shouldRefreshAvatar && nextUser.photoURL ? nextUser.photoURL : profileRef.current.avatarUrl,
           };
           setProfile(updatedProfile);
           profileRef.current = updatedProfile;
         }
       }
 
-      setUser(
-        nextUser.displayName === preferredName
+      const lockedDisplayName =
+        isSameActiveUser &&
+        source === 'profile' &&
+        isPlaceholderDisplayName(nextUser.displayName) &&
+        !isPlaceholderDisplayName(prevUser?.displayName)
+          ? prevUser!.displayName!
+          : preferredName;
+
+      const normalizedNext: AppUser =
+        nextUser.displayName === lockedDisplayName
           ? nextUser
-          : { ...nextUser, displayName: preferredName }
-      );
+          : { ...nextUser, displayName: lockedDisplayName };
+
+      if (
+        prevUser &&
+        prevUser.uid === normalizedNext.uid &&
+        prevUser.displayName === normalizedNext.displayName &&
+        prevUser.username === normalizedNext.username &&
+        prevUser.email === normalizedNext.email &&
+        prevUser.photoURL === normalizedNext.photoURL &&
+        prevUser.grade === normalizedNext.grade &&
+        prevUser.role === normalizedNext.role
+      ) {
+        return;
+      }
+      userRef.current = normalizedNext;
+      setUser(normalizedNext);
     },
     [resetLocalPersonalState]
   );
@@ -743,17 +783,27 @@ function MainApp() {
     return () => window.clearInterval(timer);
   }, [user, pendingSyncCount, flushSyncQueue]);
 
-  // Reusable full cloud hydration + conflict-safe merge + push local diffs
+  // Reusable full cloud hydration + conflict-safe merge + batched diff push
   const hydrateAndMergeUserData = useCallback(
     async (targetUser: AppUser, showSuccessToast = true) => {
+      if (inFlightHydrationUidRef.current === targetUser.uid) {
+        return true;
+      }
+      inFlightHydrationUidRef.current = targetUser.uid;
       setSyncing(true);
       setSyncStatus('loading');
       setSyncError('');
       try {
-        const [cloudUser, publicCatalog] = await Promise.all([
+        const [cloudUser, publicCatalog, sessionRes] = await Promise.all([
           loadUserCloudData(targetUser.uid),
           loadPublicCatalog(),
+          supabase ? supabase.auth.getSession() : Promise.resolve({ data: { session: null }, error: null }),
         ]);
+
+        // Discard result if user switched accounts or signed out while loading
+        if (userRef.current?.uid !== targetUser.uid) {
+          return false;
+        }
 
         setDecks(publicCatalog.decks);
         setRawVocab(publicCatalog.vocab);
@@ -780,10 +830,9 @@ function MainApp() {
         } else {
           mergedProfile = {
             ...localProfile,
-            displayName:
-              localProfile.displayName === 'Học viên tiếng Nhật' && targetUser.displayName
-                ? targetUser.displayName
-                : localProfile.displayName,
+            displayName: isPlaceholderDisplayName(localProfile.displayName)
+              ? getPreferredAccountName(targetUser)
+              : localProfile.displayName,
             avatarUrl:
               (!localProfile.avatarUrl || localProfile.avatarUrl.includes('avatar_learner_default')) &&
               targetUser.photoURL
@@ -793,19 +842,15 @@ function MainApp() {
           };
           shouldPushProfile = true;
         }
-        setProfile(mergedProfile);
-        profileRef.current = mergedProfile;
-        const resolvedName =
-          mergedProfile.displayName &&
-          mergedProfile.displayName !== 'Học viên tiếng Nhật' &&
-          mergedProfile.displayName !== 'Học viên'
-            ? mergedProfile.displayName
-            : getPreferredAccountName(targetUser);
+        const resolvedName = !isPlaceholderDisplayName(mergedProfile.displayName)
+          ? mergedProfile.displayName.trim()
+          : getPreferredAccountName(targetUser);
         if (resolvedName !== mergedProfile.displayName) {
           mergedProfile = { ...mergedProfile, displayName: resolvedName };
-          setProfile(mergedProfile);
-          profileRef.current = mergedProfile;
+          shouldPushProfile = true;
         }
+        setProfile(mergedProfile);
+        profileRef.current = mergedProfile;
         setUser((prev) =>
           prev && prev.uid === targetUser.uid && prev.displayName !== resolvedName
             ? { ...prev, displayName: resolvedName }
@@ -879,131 +924,181 @@ function MainApp() {
         const shouldPushPlatform =
           !remoteSettings || mergedPlatformJson !== remoteSettings.stateJson;
 
-        // Push only genuine local diffs (skip no-op writes)
-        const writePromises: Promise<unknown>[] = [];
-        if (shouldPushProfile) {
-          writePromises.push(
-            runCloudWrite(
-              targetUser.uid,
-              {
-                id: `profile_${Date.now()}`,
-                kind: 'profile',
-                ownerId: targetUser.uid,
-                payload: mergedProfile,
-                createdAt: Date.now(),
-              },
-              () => syncProfileToCloud(targetUser.uid, mergedProfile)
-            )
-          );
-        }
-        if (shouldPushPlatform) {
-          const ts = Date.now();
-          platformClientUpdatedAtRef.current = ts;
-          savePlatformUpdatedAt(ts);
-          writePromises.push(
-            runCloudWrite(
-              targetUser.uid,
-              {
-                id: `platform_${ts}`,
-                kind: 'platform',
-                ownerId: targetUser.uid,
-                payload: { clientUpdatedAt: ts, stateJson: mergedPlatformJson },
-                createdAt: ts,
-              },
-              async () => {
-                await savePlatformSettingsCloud(targetUser.uid, mergedPlatformJson, ts);
-                lastRemotePlatformJsonRef.current = mergedPlatformJson;
-              }
-            )
-          );
-        }
-        for (const prog of progressToPush.slice(0, 60)) {
-          writePromises.push(
-            runCloudWrite(
-              targetUser.uid,
-              {
-                id: `prog_${prog.vocabId}`,
-                kind: 'progress',
-                ownerId: targetUser.uid,
-                payload: prog,
-                createdAt: Date.now(),
-              },
-              () => saveUserProgressCloud(targetUser.uid, prog)
-            )
-          );
-        }
-        for (const quiz of quizzesToPush.slice(0, 30)) {
-          writePromises.push(
-            runCloudWrite(
-              targetUser.uid,
-              {
-                id: `quiz_${quiz.id}`,
-                kind: 'quiz',
-                ownerId: targetUser.uid,
-                payload: quiz,
-                createdAt: Date.now(),
-              },
-              () => saveQuizResultCloud(targetUser.uid, quiz)
-            )
-          );
-        }
-        for (const act of activitiesToPush.slice(0, 40)) {
-          writePromises.push(
-            runCloudWrite(
-              targetUser.uid,
-              {
-                id: `act_${act.dedupeKey || act.id}`,
-                kind: 'activity',
-                ownerId: targetUser.uid,
-                payload: act,
-                createdAt: Date.now(),
-              },
-              () => saveActivityCloud(targetUser.uid, act)
-            )
-          );
+        const hasValidSession =
+          !sessionRes.error && sessionRes.data.session?.user?.id === targetUser.uid;
+        let anyWriteFailed = false;
+
+        // Push ONLY genuine local diffs using single batched requests (max 5 HTTP calls total!)
+        if (hasValidSession && (typeof navigator === 'undefined' || navigator.onLine)) {
+          const writePromises: Promise<unknown>[] = [];
+
+          if (shouldPushProfile) {
+            writePromises.push(
+              syncProfileToCloud(targetUser.uid, mergedProfile).catch((err) => {
+                anyWriteFailed = true;
+                console.warn('Batch profile sync failed:', err);
+                enqueueAndMarkFailure(
+                  {
+                    id: `profile_${Date.now()}`,
+                    kind: 'profile',
+                    ownerId: targetUser.uid,
+                    payload: mergedProfile,
+                    createdAt: Date.now(),
+                  },
+                  err
+                );
+              })
+            );
+          }
+
+          if (shouldPushPlatform) {
+            const ts = Date.now();
+            platformClientUpdatedAtRef.current = ts;
+            savePlatformUpdatedAt(ts);
+            writePromises.push(
+              savePlatformSettingsCloud(targetUser.uid, mergedPlatformJson, ts)
+                .then(() => {
+                  lastRemotePlatformJsonRef.current = mergedPlatformJson;
+                })
+                .catch((err) => {
+                  anyWriteFailed = true;
+                  console.warn('Batch platform sync failed:', err);
+                  enqueueAndMarkFailure(
+                    {
+                      id: `platform_${ts}`,
+                      kind: 'platform',
+                      ownerId: targetUser.uid,
+                      payload: { clientUpdatedAt: ts, stateJson: mergedPlatformJson },
+                      createdAt: ts,
+                    },
+                    err
+                  );
+                })
+            );
+          }
+
+          if (progressToPush.length > 0) {
+            const batch = progressToPush.slice(0, 200);
+            writePromises.push(
+              saveUserProgressBatchCloud(targetUser.uid, batch).catch((err) => {
+                anyWriteFailed = true;
+                console.warn('Batch progress sync failed:', err);
+                batch.slice(0, 60).forEach((prog) =>
+                  enqueueAndMarkFailure(
+                    {
+                      id: `prog_${prog.vocabId}`,
+                      kind: 'progress',
+                      ownerId: targetUser.uid,
+                      payload: prog,
+                      createdAt: Date.now(),
+                    },
+                    err
+                  )
+                );
+              })
+            );
+          }
+
+          if (quizzesToPush.length > 0) {
+            const batch = quizzesToPush.slice(0, 100);
+            writePromises.push(
+              saveQuizResultsBatchCloud(targetUser.uid, batch).catch((err) => {
+                anyWriteFailed = true;
+                console.warn('Batch quiz sync failed:', err);
+                batch.slice(0, 30).forEach((quiz) =>
+                  enqueueAndMarkFailure(
+                    {
+                      id: `quiz_${quiz.id}`,
+                      kind: 'quiz',
+                      ownerId: targetUser.uid,
+                      payload: quiz,
+                      createdAt: Date.now(),
+                    },
+                    err
+                  )
+                );
+              })
+            );
+          }
+
+          if (activitiesToPush.length > 0) {
+            const batch = activitiesToPush.slice(0, 150);
+            writePromises.push(
+              saveActivitiesBatchCloud(targetUser.uid, batch).catch((err) => {
+                anyWriteFailed = true;
+                console.warn('Batch activity sync failed:', err);
+                batch.slice(0, 40).forEach((act) =>
+                  enqueueAndMarkFailure(
+                    {
+                      id: `act_${act.dedupeKey || act.id}`,
+                      kind: 'activity',
+                      ownerId: targetUser.uid,
+                      payload: act,
+                      createdAt: Date.now(),
+                    },
+                    err
+                  )
+                );
+              })
+            );
+          }
+
+          if (writePromises.length > 0) {
+            await Promise.allSettled(writePromises);
+          }
         }
 
-        if (writePromises.length > 0) {
-          await Promise.allSettled(writePromises);
-        }
         hasHydratedCloudRef.current = true;
-        await flushSyncQueue(targetUser.uid);
-
-        // Auto-register / update learner on the online leaderboard
-        const effectiveMastered = Object.values(mergedProgress).filter((p) => p.isMastered).length;
-        await syncMyLeaderboardEntry(targetUser.uid, {
-          displayName: mergedProfile.displayName || targetUser.displayName || 'Học viên',
-          avatarUrl: targetUser.photoURL || mergedProfile.avatarUrl || '',
-          xp: mergedProfile.xp,
-          level: computeUserStats(
-            mergedProfile,
-            publicCatalog.vocab.map((v) => ({
-              ...v,
-              isMastered: Boolean(mergedProgress[v.id]?.isMastered),
-            })),
-            publicCatalog.grammar,
-            mergedQuizzes,
-            mergedActivities
-          ).level,
-          streakDays: mergedProfile.streakDays,
-          masteredCount: effectiveMastered,
-          grade: mergedPlatform.memberGrade,
-        }).catch((e) => console.error('Leaderboard auto-sync error:', e));
-        await refreshLeaderboard(true);
-
         const remaining = countSyncTasksForUser(targetUser.uid);
         setPendingSyncCount(remaining);
-        if (remaining === 0) {
+        if (!anyWriteFailed && remaining === 0) {
           setSyncStatus('synced');
           setLastSyncedAt(Date.now());
           setSyncError('');
         }
+        // Finish visible syncing immediately so login feels instant!
+        setSyncing(false);
 
-        // If verified admin and legacy Firebase config exists, offer non-destructive catalog migration
         if (isAdminUser(targetUser)) {
-          if (legacyFirebaseAvailable) {
-            try {
-              const legacy = await loadLegacyFirebasePublicCatalog();
+          if (showSuccessToast) {
+            showToast('Đăng nhập thành công với quyền Quản trị viên (Admin).', 'success');
+          }
+        } else if (showSuccessToast && !anyWriteFailed && remaining === 0) {
+          showToast('Đã đồng bộ đầy đủ dữ liệu học tập từ đám mây.', 'success');
+        }
+
+        // Run secondary tasks in the background (NEVER block login/sync spinner!)
+        if (remaining > 0) {
+          void flushSyncQueue(targetUser.uid);
+        }
+        const effectiveMastered = Object.values(mergedProgress).filter((p) => p.isMastered).length;
+        const computedLevel = computeUserStats(
+          mergedProfile,
+          publicCatalog.vocab.map((v) => ({
+            ...v,
+            isMastered: Boolean(mergedProgress[v.id]?.isMastered),
+          })),
+          publicCatalog.grammar,
+          mergedQuizzes,
+          mergedActivities
+        ).level;
+        void syncMyLeaderboardEntry(targetUser.uid, {
+          displayName: mergedProfile.displayName || targetUser.displayName || 'Học viên',
+          avatarUrl: targetUser.photoURL || mergedProfile.avatarUrl || '',
+          xp: mergedProfile.xp,
+          level: computedLevel,
+          streakDays: mergedProfile.streakDays,
+          masteredCount: effectiveMastered,
+          grade: mergedPlatform.memberGrade,
+        })
+          .catch((e) => console.error('Leaderboard auto-sync error:', e))
+          .finally(() => {
+            void refreshLeaderboard(true);
+          });
+
+        if (isAdminUser(targetUser) && legacyFirebaseAvailable) {
+          void loadLegacyFirebasePublicCatalog()
+            .then((legacy) => {
               const publicIds = new Set(publicCatalog.decks.map((d) => d.id));
               const unmigratedDecks = legacy.decks.filter((d) => !publicIds.has(d.id));
               if (unmigratedDecks.length > 0) {
@@ -1016,21 +1111,12 @@ function MainApp() {
               } else {
                 setLegacyCatalog(null);
               }
-            } catch {
-              setLegacyCatalog(null);
-            }
-          } else {
-            setLegacyCatalog(null);
-          }
-          if (showSuccessToast) {
-            showToast('Đăng nhập thành công với quyền Quản trị viên (Admin).', 'success');
-          }
+            })
+            .catch(() => setLegacyCatalog(null));
         } else {
           setLegacyCatalog(null);
-          if (showSuccessToast && remaining === 0) {
-            showToast('Đã đồng bộ đầy đủ dữ liệu học tập từ đám mây.', 'success');
-          }
         }
+
         return remaining === 0;
       } catch (err) {
         console.error('Cloud hydration error:', err);
@@ -1040,10 +1126,13 @@ function MainApp() {
         showToast('Chưa thể đồng bộ đám mây; đang dùng dữ liệu cục bộ.', 'error');
         return false;
       } finally {
+        if (inFlightHydrationUidRef.current === targetUser.uid) {
+          inFlightHydrationUidRef.current = null;
+        }
         setSyncing(false);
       }
     },
-    [classifySyncFailure, flushSyncQueue, refreshLeaderboard, runCloudWrite, showToast]
+    [classifySyncFailure, enqueueAndMarkFailure, flushSyncQueue, refreshLeaderboard, showToast]
   );
 
   // Attach read-only Supabase Realtime listeners (NEVER write back inside callbacks)
@@ -1053,12 +1142,24 @@ function MainApp() {
       const unsub = subscribeUserRealtimeSupabase(uid, {
         onProfile: (remoteProfile) => {
           if (!hasHydratedCloudRef.current) return;
-          setProfile((prev) =>
-            mergeProfiles(prev, {
-              ...remoteProfile,
-              theme: remoteProfile.theme ?? prev.theme,
-            })
-          );
+          const prev = profileRef.current;
+          const merged = mergeProfiles(prev, {
+            ...remoteProfile,
+            theme: remoteProfile.theme ?? prev.theme,
+          });
+          profileRef.current = merged;
+          setProfile(merged);
+          if (
+            (remoteProfile.updatedAt ?? 0) > (prev.updatedAt ?? 0) &&
+            !isPlaceholderDisplayName(merged.displayName)
+          ) {
+            setUser((u) => {
+              if (!u || u.uid !== uid || u.displayName === merged.displayName) return u;
+              const next = { ...u, displayName: merged.displayName };
+              userRef.current = next;
+              return next;
+            });
+          }
           setLastSyncedAt(Date.now());
           if (countSyncTasksForUser(uid) === 0) setSyncStatus('synced');
         },
@@ -1112,30 +1213,49 @@ function MainApp() {
     let active = true;
 
     const handleSessionUser = async (sessionUser: Parameters<typeof fetchAppUserWithProfile>[0]) => {
-      const nextUser = await fetchAppUserWithProfile(sessionUser);
-      if (!active) return;
-      if (nextUser) {
-        switchToAccountImmediate(nextUser);
-      } else {
+      if (!sessionUser) {
+        userRef.current = null;
         setUser(null);
-      }
-      if (nextUser && hydratedUidRef.current !== nextUser.uid) {
-        hydratedUidRef.current = nextUser.uid;
-        hasHydratedCloudRef.current = false;
-        setPendingSyncCount(countSyncTasksForUser(nextUser.uid));
-        await hydrateAndMergeUserData(nextUser, true);
-        if (active && hydratedUidRef.current === nextUser.uid) {
-          attachRealtimeListeners(nextUser.uid);
-        }
-      } else if (!nextUser) {
         cleanupRealtimeListeners();
         hydratedUidRef.current = null;
+        inFlightHydrationUidRef.current = null;
         hasHydratedCloudRef.current = false;
         lastRemotePlatformJsonRef.current = '';
         setLegacyCatalog(null);
         setSyncStatus('idle');
         setSyncError('');
         setPendingSyncCount(0);
+        return;
+      }
+
+      // Skip redundant token refresh / duplicate INITIAL_SESSION events for already-hydrated account
+      if (hydratedUidRef.current === sessionUser.id || inFlightHydrationUidRef.current === sessionUser.id) {
+        return;
+      }
+
+      // 1. Update bottom-left sidebar & Profile immediately only when switching to a different UID
+      const instantUser = mapSupabaseUserToAppUser(sessionUser);
+      if (instantUser && userRef.current?.uid !== sessionUser.id) {
+        switchToAccountImmediate(instantUser, 'auth');
+      }
+
+      hydratedUidRef.current = sessionUser.id;
+      hasHydratedCloudRef.current = false;
+      setPendingSyncCount(countSyncTasksForUser(sessionUser.id));
+
+      // 2. Run profile enrichment and full cloud hydration in PARALLEL (no sequential waiting!)
+      const activeUser = userRef.current ?? instantUser;
+      const hydratePromise = activeUser ? hydrateAndMergeUserData(activeUser, true) : Promise.resolve(false);
+      const profilePromise = fetchAppUserWithProfile(sessionUser);
+
+      const nextUser = await profilePromise;
+      if (active && nextUser && userRef.current?.uid === nextUser.uid) {
+        switchToAccountImmediate(nextUser, 'profile');
+      }
+
+      await hydratePromise;
+      if (active && hydratedUidRef.current === sessionUser.id) {
+        attachRealtimeListeners(sessionUser.id);
       }
     };
 
@@ -1234,6 +1354,19 @@ function MainApp() {
       if (event === 'PASSWORD_RECOVERY') {
         enterResetPage(session?.user?.email ?? null);
         cleanAuthUrlParams();
+      }
+      // Pure synchronous UI switch ONLY when the UID actually changes (never clobber loaded name)
+      if (session?.user) {
+        if (userRef.current?.uid !== session.user.id) {
+          const instantUser = mapSupabaseUserToAppUser(session.user);
+          if (instantUser) switchToAccountImmediate(instantUser, 'auth');
+        }
+      } else if (event === 'SIGNED_OUT') {
+        userRef.current = null;
+        setUser(null);
+      }
+      if (event === 'TOKEN_REFRESHED' && session?.user && hydratedUidRef.current === session.user.id) {
+        return;
       }
       // Defer async profile fetch slightly to avoid Supabase auth lock deadlocks
       window.setTimeout(() => {
@@ -1492,7 +1625,12 @@ function MainApp() {
     profileRef.current = next;
     if (partial.displayName && partial.displayName.trim()) {
       const nextName = partial.displayName.trim();
-      setUser((prev) => (prev ? { ...prev, displayName: nextName } : prev));
+      setUser((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, displayName: nextName };
+        userRef.current = updated;
+        return updated;
+      });
     }
     if (user) {
       void runCloudWrite(
@@ -1508,10 +1646,16 @@ function MainApp() {
     setAuthSuccess('');
     setAuthLoading(true);
     try {
-      const signedInUser = await signInWithIdentifierPassword(identifier, password, rememberMe);
-      // Immediately reflect logged-in account name in both bottom-left sidebar and Profile
-      // without waiting for cloud hydration/sync to finish.
-      switchToAccountImmediate(signedInUser);
+      const signedInUser = await signInWithIdentifierPassword(
+        identifier,
+        password,
+        rememberMe,
+        (instantUser) => {
+          switchToAccountImmediate(instantUser, 'auth');
+          setAuthOpen(false);
+        }
+      );
+      switchToAccountImmediate(signedInUser, 'profile');
       setAuthOpen(false);
     } catch (err) {
       setAuthError(formatSupabaseAuthError(err));
@@ -1525,7 +1669,21 @@ function MainApp() {
     setAuthSuccess('');
     setAuthLoading(true);
     try {
-      const res = await registerWithSupabase(payload);
+      const res = await registerWithSupabase(payload, (instantUser) => {
+        switchToAccountImmediate(
+          {
+            ...instantUser,
+            grade: payload.grade,
+            username: instantUser.username || payload.username,
+            displayName: instantUser.displayName || payload.username,
+          },
+          'auth'
+        );
+        setPlatformState((prev) => ({ ...prev, memberGrade: payload.grade }));
+        setActiveThcsGrade(payload.grade);
+        setGrammarGradeFilter(payload.grade);
+        setAuthOpen(false);
+      });
       if (res.needsEmailConfirmation) {
         setAuthError(
           'Tài khoản đã được lưu nhưng Supabase đang bật "Confirm email" nên chưa tự đăng nhập được. Hãy vào Supabase Dashboard → Authentication → Providers → Email và TẮT "Confirm email", sau đó thử đăng nhập lại.'
@@ -1541,7 +1699,7 @@ function MainApp() {
             }
           : null;
         if (createdUser) {
-          switchToAccountImmediate(createdUser);
+          switchToAccountImmediate(createdUser, 'profile');
         }
         setPlatformState((prev) => ({ ...prev, memberGrade: payload.grade }));
         setActiveThcsGrade(payload.grade);
@@ -1606,7 +1764,9 @@ function MainApp() {
       await signOutSupabase();
       cleanupRealtimeListeners();
       hydratedUidRef.current = null;
+      inFlightHydrationUidRef.current = null;
       hasHydratedCloudRef.current = false;
+      userRef.current = null;
       setUser(null);
       resetLocalPersonalState(null);
       setSyncStatus('idle');

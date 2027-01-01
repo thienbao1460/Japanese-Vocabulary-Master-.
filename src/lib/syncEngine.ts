@@ -206,17 +206,37 @@ export function parsePlatformFromCloud(stateJson: string): PlatformLocalState | 
   }
 }
 
+export function isPlaceholderDisplayName(value: string | null | undefined): boolean {
+  const t = (value ?? '').trim();
+  return (
+    !t ||
+    t === 'Học viên tiếng Nhật' ||
+    t === 'Học viên' ||
+    t === 'Học viên THCS Bình Thắng'
+  );
+}
+
+export function resolveAccountDisplayName(
+  user: { displayName?: string | null; username?: string | null; email?: string | null } | null | undefined,
+  profileDisplayName?: string | null
+): string {
+  if (user) {
+    if (!isPlaceholderDisplayName(user.displayName)) return user.displayName!.trim();
+    if (user.username?.trim()) return user.username.trim();
+    if (user.email) return user.email.split('@')[0];
+  }
+  if (!isPlaceholderDisplayName(profileDisplayName)) return profileDisplayName!.trim();
+  return 'Học viên tiếng Nhật';
+}
+
 export function mergeProfiles(local: UserProfile, remote: UserProfile): UserProfile {
   const remoteNewer = (remote.updatedAt ?? 0) >= (local.updatedAt ?? 0);
   const preferred = remoteNewer ? remote : local;
   const fallback = remoteNewer ? local : remote;
 
-  const isDefaultName = (n: string) =>
-    !n || n.trim() === '' || n.trim() === 'Học viên tiếng Nhật' || n.trim() === 'Học viên';
-
-  const displayName = !isDefaultName(preferred.displayName)
+  const displayName = !isPlaceholderDisplayName(preferred.displayName)
     ? preferred.displayName
-    : !isDefaultName(fallback.displayName)
+    : !isPlaceholderDisplayName(fallback.displayName)
       ? fallback.displayName
       : preferred.displayName || 'Học viên tiếng Nhật';
 

@@ -16,6 +16,7 @@ import { ACHIEVEMENTS, getLevelTitle } from '../lib/gamification';
 import { DEFAULT_AVATAR_URL } from '../lib/storage';
 import { BG_COLOR_SWATCHES, WALLPAPER_PRESETS } from '../lib/appearancePresets';
 import { compressAvatarFile } from '../lib/mediaStore';
+import { resolveAccountDisplayName } from '../lib/syncEngine';
 import { AppUser, CustomAppearance, JlptLevel, ThemePreset, UserComputedStats, UserProfile, VocabDeck } from '../types';
 
 interface ProfileViewProps {
@@ -78,14 +79,7 @@ export function ProfileView({
   onDeleteDeck,
   onResetLocal,
 }: ProfileViewProps) {
-  const isDefaultDisplayName = (v: string | null | undefined) => {
-    const t = (v ?? '').trim();
-    return !t || t === 'Học viên tiếng Nhật' || t === 'Học viên';
-  };
-  const resolvedDisplayName =
-    user && isDefaultDisplayName(profile.displayName)
-      ? user.displayName || user.username || profile.displayName
-      : profile.displayName;
+  const resolvedDisplayName = resolveAccountDisplayName(user, profile.displayName);
 
   const [nameDraft, setNameDraft] = useState(resolvedDisplayName);
   const [wordGoalDraft, setWordGoalDraft] = useState(profile.dailyWordGoal);
@@ -98,7 +92,7 @@ export function ProfileView({
 
   useEffect(() => {
     setNameDraft(resolvedDisplayName);
-  }, [resolvedDisplayName]);
+  }, [resolvedDisplayName, user?.uid]);
 
   useEffect(() => {
     setWordGoalDraft(profile.dailyWordGoal);
@@ -118,7 +112,7 @@ export function ProfileView({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateProfile({
-      displayName: nameDraft.trim() || 'Học viên tiếng Nhật',
+      displayName: nameDraft.trim() || user?.username || 'Học viên tiếng Nhật',
       dailyWordGoal: Math.max(1, Math.min(200, Number(wordGoalDraft) || 15)),
       dailyXpGoal: Math.max(10, Math.min(2000, Number(xpGoalDraft) || 100)),
     });
@@ -203,8 +197,12 @@ export function ProfileView({
               <p className="text-sm text-[var(--text-secondary)]">
                 Cấp độ {stats.level} · {getLevelTitle(stats.level)}
               </p>
-              {user?.email && (
-                <p className="text-xs text-[var(--accent-secondary)] mt-0.5">{user.email}</p>
+              {(user?.username || user?.email) && (
+                <p className="text-xs text-[var(--accent-secondary)] mt-0.5">
+                  {user?.username ? `Tên đăng nhập: @${user.username}` : ''}
+                  {user?.username && user?.email ? ' · ' : ''}
+                  {user?.email || ''}
+                </p>
               )}
               <p className="text-xs text-[var(--text-secondary)] mt-1 flex items-center gap-1">
                 {isAdmin && <ShieldCheck className="w-3.5 h-3.5 theme-accent-text shrink-0" />}
@@ -323,9 +321,20 @@ export function ProfileView({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Tên người học
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Tên người học
+              </span>
+              {user?.username && nameDraft.trim() !== user.username && (
+                <button
+                  type="button"
+                  onClick={() => setNameDraft(user.username!)}
+                  className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Dùng @{user.username}
+                </button>
+              )}
+            </div>
             <input
               type="text"
               value={nameDraft}
