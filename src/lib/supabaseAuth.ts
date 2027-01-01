@@ -46,10 +46,16 @@ export function mapSupabaseUserToAppUser(
     (typeof meta.username === 'string' && meta.username.trim()) ||
     (syntheticEmail && rawEmail ? rawEmail.split('@')[0] : null);
 
+  const isPlaceholderName = (v: unknown): boolean => {
+    if (typeof v !== 'string') return true;
+    const t = v.trim();
+    return !t || t === 'Học viên tiếng Nhật' || t === 'Học viên';
+  };
+
   const displayName =
-    (typeof profileRow?.full_name === 'string' && profileRow.full_name.trim()) ||
-    (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
-    (typeof meta.name === 'string' && meta.name.trim()) ||
+    (!isPlaceholderName(profileRow?.full_name) ? String(profileRow?.full_name).trim() : '') ||
+    (!isPlaceholderName(meta.full_name) ? String(meta.full_name).trim() : '') ||
+    (!isPlaceholderName(meta.name) ? String(meta.name).trim() : '') ||
     username ||
     (email ? email.split('@')[0] : 'Học viên THCS Bình Thắng');
 

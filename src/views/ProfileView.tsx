@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Cloud,
@@ -78,7 +78,16 @@ export function ProfileView({
   onDeleteDeck,
   onResetLocal,
 }: ProfileViewProps) {
-  const [nameDraft, setNameDraft] = useState(profile.displayName);
+  const isDefaultDisplayName = (v: string | null | undefined) => {
+    const t = (v ?? '').trim();
+    return !t || t === 'Học viên tiếng Nhật' || t === 'Học viên';
+  };
+  const resolvedDisplayName =
+    user && isDefaultDisplayName(profile.displayName)
+      ? user.displayName || user.username || profile.displayName
+      : profile.displayName;
+
+  const [nameDraft, setNameDraft] = useState(resolvedDisplayName);
   const [wordGoalDraft, setWordGoalDraft] = useState(profile.dailyWordGoal);
   const [xpGoalDraft, setXpGoalDraft] = useState(profile.dailyXpGoal);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -86,6 +95,18 @@ export function ProfileView({
   const [avatarMsg, setAvatarMsg] = useState('');
   const avatarFileRef = useRef<HTMLInputElement | null>(null);
   const wallpaperFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setNameDraft(resolvedDisplayName);
+  }, [resolvedDisplayName]);
+
+  useEffect(() => {
+    setWordGoalDraft(profile.dailyWordGoal);
+  }, [profile.dailyWordGoal]);
+
+  useEffect(() => {
+    setXpGoalDraft(profile.dailyXpGoal);
+  }, [profile.dailyXpGoal]);
 
   const effectiveAvatar =
     customAvatarUrl ||
@@ -177,7 +198,7 @@ export function ProfileView({
             </div>
             <div>
               <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
-                {profile.displayName}
+                {resolvedDisplayName}
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
                 Cấp độ {stats.level} · {getLevelTitle(stats.level)}
@@ -202,7 +223,7 @@ export function ProfileView({
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--surface-muted)] text-sm font-semibold text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
           >
             <Cloud className="w-4 h-4 text-[var(--accent-secondary)]" />
-            {user ? 'Quản lý đồng bộ Firebase' : 'Kết nối Google / Firebase'}
+            {user ? 'Quản lý đồng bộ Supabase' : 'Đăng nhập / Đồng bộ Supabase'}
           </button>
         </div>
 

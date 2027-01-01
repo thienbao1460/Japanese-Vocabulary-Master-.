@@ -419,6 +419,46 @@ export async function loadUserCloudDataSupabase(uid: string): Promise<UserCloudD
   };
 }
 
+const inFlightUserSettingsWrite = new Map<string, Promise<unknown>>();
+
+async function runSerializedUserSettingsWrite<T>(uid: string, fn: () => Promise<T>): Promise<T> {
+  const prev = inFlightUserSettingsWrite.get(uid) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(fn);
+  inFlightUserSettingsWrite.set(uid, next);
+  try {
+    return await next;
+  } finally {
+    if (inFlightUserSettingsWrite.get(uid) === next) {
+      inFlightUserSettingsWrite.delete(uid);
+    }
+  }
+}
+
+async function upsertUserSettingsSafe(
+  uid: string,
+  payload: Record<string, unknown>
+): Promise<void> {
+  if (!supabase || !uid) return;
+  await runSerializedUserSettingsWrite(uid, async () => {
+    if (!supabase) return;
+    const { error } = await supabase
+      .from('user_settings')
+      .upsert({ user_id: uid, ...payload }, { onConflict: 'user_id' });
+    if (error) {
+      const lower = `${error.code ?? ''} ${error.message ?? ''}`.toLowerCase();
+      if (lower.includes('23505') || lower.includes('user_settings_pkey')) {
+        const { error: updErr } = await supabase
+          .from('user_settings')
+          .update(payload)
+          .eq('user_id', uid);
+        if (updErr) throw new Error(updErr.message);
+        return;
+      }
+      throw new Error(error.message);
+    }
+  });
+}
+
 export async function syncProfileSupabase(uid: string, profile: UserProfile): Promise<void> {
   if (!supabase || !uid) return;
   const safeAvatar = profile.avatarUrl.startsWith('data:') ? '' : truncate(profile.avatarUrl, 500);
@@ -437,10 +477,9 @@ export async function syncProfileSupabase(uid: string, profile: UserProfile): Pr
     .eq('id', uid);
   if (pErr) throw new Error(pErr.message);
 
-  const { error: sErr } = await supabase
-    .from('user_settings')
-    .upsert({ user_id: uid, theme: profile.theme === 'dark' ? 'dark' : 'light' }, { onConflict: 'user_id' });
-  if (sErr) throw new Error(sErr.message);
+  await upsertUserSettingsSafe(uid, {
+    theme: profile.theme === 'dark' ? 'dark' : 'light',
+  });
 }
 
 export async function saveUserProgressSupabase(uid: string, progress: VocabProgress): Promise<void> {
@@ -522,17 +561,12 @@ export async function savePlatformSettingsSupabase(
     typeof stateOrJson === 'string' ? parsePlatformFromCloud(stateJson) : stateOrJson;
   const safeTs = toSafeInt(clientUpdatedAt, 0, 9999999999999);
 
-  const { error } = await supabase.from('user_settings').upsert(
-    {
-      user_id: uid,
-      theme_preset: parsedState?.themePreset ?? 'sakura',
-      target_jlpt: parsedState?.targetJlpt ?? 'N5',
-      platform_state: parsedState ? JSON.parse(stateJson) : {},
-      client_updated_at: safeTs,
-    },
-    { onConflict: 'user_id' }
-  );
-  if (error) throw new Error(error.message);
+  await upsertUserSettingsSafe(uid, {
+    theme_preset: parsedState?.themePreset ?? 'sakura',
+    target_jlpt: parsedState?.targetJlpt ?? 'N5',
+    platform_state: parsedState ? JSON.parse(stateJson) : {},
+    client_updated_at: safeTs,
+  });
 
   // Best-effort sync to normalized relational tables so dashboards/SQL queries always match
   if (parsedState) {

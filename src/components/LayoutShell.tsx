@@ -293,7 +293,13 @@ export function LayoutShell({
           />
           <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-              {user?.displayName || profile.displayName}
+              {user
+                ? (user.displayName &&
+                    user.displayName !== 'Học viên tiếng Nhật' &&
+                    user.displayName !== 'Học viên'
+                    ? user.displayName
+                    : user.username || profile.displayName)
+                : profile.displayName}
             </div>
             <div className="text-[11px] text-[var(--text-secondary)] truncate flex items-center gap-1">
               {isAdmin && <ShieldCheck className="w-3 h-3 text-[var(--accent)] shrink-0" />}

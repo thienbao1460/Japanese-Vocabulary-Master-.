@@ -45,6 +45,7 @@ import {
 import {
   clearPersonalLocalData,
   createDefaultProfile,
+  DEFAULT_AVATAR_URL,
   loadLocalWorkspace,
   loadPublicCatalog as loadLegacyFirebasePublicCatalog,
   mergeVocabWithProgress,
@@ -285,8 +286,135 @@ function MainApp() {
         message: 'Supabase từ chối quyền ghi (RLS). Hãy kiểm tra policies trong supabase/migrations/001_initial_schema.sql.',
       };
     }
+    if (lower.includes('23505') || lower.includes('duplicate key')) {
+      return {
+        offline: false,
+        message: 'Xung đột bản ghi khi đồng bộ đồng thời — hệ thống sẽ tự thử lại.',
+      };
+    }
+    if (lower.includes('23514') || lower.includes('check constraint')) {
+      return {
+        offline: false,
+        message: `Dữ liệu không khớp ràng buộc bảng Supabase (${raw.slice(0, 90)}).`,
+      };
+    }
+    if (lower.includes('pgrst204') || lower.includes('column')) {
+      return {
+        offline: false,
+        message: `Cấu trúc cột Supabase chưa khớp schema (${raw.slice(0, 90)}). Hãy chạy lại SQL mới nhất.`,
+      };
+    }
+    if (raw.trim()) {
+      console.warn('[Supabase sync error]', raw);
+      return {
+        offline: false,
+        message: `Lỗi đồng bộ: ${raw.slice(0, 110)}`,
+      };
+    }
     return { offline: false, message: 'Chưa gửi được lên máy chủ, sẽ tự động thử lại.' };
   }, []);
+
+  const LAST_ACTIVE_UID_KEY = 'jvm_last_active_uid_v1';
+
+  const getPreferredAccountName = (targetUser: AppUser): string => {
+    const isPlaceholder = (v: string | null | undefined) => {
+      const t = (v ?? '').trim();
+      return !t || t === 'Học viên tiếng Nhật' || t === 'Học viên';
+    };
+    if (!isPlaceholder(targetUser.displayName)) return targetUser.displayName!.trim();
+    if (targetUser.username?.trim()) return targetUser.username.trim();
+    if (targetUser.email) return targetUser.email.split('@')[0];
+    return 'Học viên tiếng Nhật';
+  };
+
+  const resetLocalPersonalState = useCallback(
+    (nextUser: AppUser | null) => {
+      const nextName = nextUser ? getPreferredAccountName(nextUser) : 'Học viên tiếng Nhật';
+      const nextProfile: UserProfile = {
+        ...createDefaultProfile(),
+        displayName: nextName,
+        avatarUrl: nextUser?.photoURL || DEFAULT_AVATAR_URL,
+        // updatedAt = 0 ensures cloud profile always wins over blank local defaults after account switch
+        updatedAt: 0,
+      };
+      const nextPlatform: PlatformLocalState = {
+        ...createDefaultPlatformState(),
+        memberGrade: nextUser?.grade ?? null,
+      };
+
+      clearPersonalLocalData();
+      awardedKeysRef.current.clear();
+      setAwardedKeys([]);
+      setProgressMap({});
+      progressMapRef.current = {};
+      setQuizzes([]);
+      quizzesRef.current = [];
+      setActivities([]);
+      activitiesRef.current = [];
+      setProfile(nextProfile);
+      profileRef.current = nextProfile;
+      setPlatformState(nextPlatform);
+      platformStateRef.current = nextPlatform;
+      platformClientUpdatedAtRef.current = 0;
+      savePlatformUpdatedAt(0);
+      lastRemotePlatformJsonRef.current = '';
+      if (nextUser?.grade) {
+        setActiveThcsGrade(nextUser.grade);
+        setGrammarGradeFilter(nextUser.grade);
+      }
+      try {
+        if (nextUser) {
+          localStorage.setItem(LAST_ACTIVE_UID_KEY, nextUser.uid);
+        } else {
+          localStorage.removeItem(LAST_ACTIVE_UID_KEY);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    },
+    []
+  );
+
+  const switchToAccountImmediate = useCallback(
+    (nextUser: AppUser) => {
+      const preferredName = getPreferredAccountName(nextUser);
+      let prevUid: string | null = null;
+      try {
+        prevUid = localStorage.getItem(LAST_ACTIVE_UID_KEY);
+      } catch {
+        prevUid = null;
+      }
+
+      if (prevUid !== nextUser.uid) {
+        // Different account (or transitioning from guest): wipe stale local personal state first
+        // so the sidebar AND Profile page switch immediately to this account's name with zero leak.
+        resetLocalPersonalState(nextUser);
+      } else {
+        // Same account reload: still guarantee sidebar/profile show real name right away
+        const curName = profileRef.current.displayName?.trim() ?? '';
+        if (!curName || curName === 'Học viên tiếng Nhật' || curName === 'Học viên') {
+          const updatedProfile: UserProfile = {
+            ...profileRef.current,
+            displayName: preferredName,
+            avatarUrl:
+              (!profileRef.current.avatarUrl || profileRef.current.avatarUrl === DEFAULT_AVATAR_URL) &&
+              nextUser.photoURL
+                ? nextUser.photoURL
+                : profileRef.current.avatarUrl,
+          };
+          setProfile(updatedProfile);
+          profileRef.current = updatedProfile;
+        }
+      }
+
+      setUser(
+        nextUser.displayName === preferredName
+          ? nextUser
+          : { ...nextUser, displayName: preferredName }
+      );
+    },
+    [resetLocalPersonalState]
+  );
 
   const enqueueAndMarkFailure = useCallback(
     (task: SyncQueueTask, err: unknown) => {
@@ -667,6 +795,22 @@ function MainApp() {
         }
         setProfile(mergedProfile);
         profileRef.current = mergedProfile;
+        const resolvedName =
+          mergedProfile.displayName &&
+          mergedProfile.displayName !== 'Học viên tiếng Nhật' &&
+          mergedProfile.displayName !== 'Học viên'
+            ? mergedProfile.displayName
+            : getPreferredAccountName(targetUser);
+        if (resolvedName !== mergedProfile.displayName) {
+          mergedProfile = { ...mergedProfile, displayName: resolvedName };
+          setProfile(mergedProfile);
+          profileRef.current = mergedProfile;
+        }
+        setUser((prev) =>
+          prev && prev.uid === targetUser.uid && prev.displayName !== resolvedName
+            ? { ...prev, displayName: resolvedName }
+            : prev
+        );
 
         // 2. Merge Vocab Progress (newer updatedAt wins flags; Math.max for counts)
         const remoteProgress = cloudUser?.progressMap ?? {};
@@ -970,7 +1114,11 @@ function MainApp() {
     const handleSessionUser = async (sessionUser: Parameters<typeof fetchAppUserWithProfile>[0]) => {
       const nextUser = await fetchAppUserWithProfile(sessionUser);
       if (!active) return;
-      setUser(nextUser);
+      if (nextUser) {
+        switchToAccountImmediate(nextUser);
+      } else {
+        setUser(null);
+      }
       if (nextUser && hydratedUidRef.current !== nextUser.uid) {
         hydratedUidRef.current = nextUser.uid;
         hasHydratedCloudRef.current = false;
@@ -1098,7 +1246,7 @@ function MainApp() {
       authSub.subscription.unsubscribe();
       cleanupRealtimeListeners();
     };
-  }, [attachRealtimeListeners, cleanupRealtimeListeners, hydrateAndMergeUserData]);
+  }, [attachRealtimeListeners, cleanupRealtimeListeners, hydrateAndMergeUserData, switchToAccountImmediate]);
 
   // Debounced auto-save for platformState (Kanji, Kana, THCS lessons & exercises, SRS, settings)
   useEffect(() => {
@@ -1341,6 +1489,11 @@ function MainApp() {
   const handleUpdateProfile = (partial: Partial<UserProfile>) => {
     const next: UserProfile = { ...profile, ...partial, updatedAt: Date.now() };
     setProfile(next);
+    profileRef.current = next;
+    if (partial.displayName && partial.displayName.trim()) {
+      const nextName = partial.displayName.trim();
+      setUser((prev) => (prev ? { ...prev, displayName: nextName } : prev));
+    }
     if (user) {
       void runCloudWrite(
         user.uid,
@@ -1356,7 +1509,9 @@ function MainApp() {
     setAuthLoading(true);
     try {
       const signedInUser = await signInWithIdentifierPassword(identifier, password, rememberMe);
-      setUser(signedInUser);
+      // Immediately reflect logged-in account name in both bottom-left sidebar and Profile
+      // without waiting for cloud hydration/sync to finish.
+      switchToAccountImmediate(signedInUser);
       setAuthOpen(false);
     } catch (err) {
       setAuthError(formatSupabaseAuthError(err));
@@ -1377,10 +1532,20 @@ function MainApp() {
         );
         setAuthModalMode('login');
       } else {
+        const createdUser: AppUser | null = res.user
+          ? {
+              ...res.user,
+              grade: payload.grade,
+              displayName: res.user.displayName || payload.username,
+              username: res.user.username || payload.username,
+            }
+          : null;
+        if (createdUser) {
+          switchToAccountImmediate(createdUser);
+        }
         setPlatformState((prev) => ({ ...prev, memberGrade: payload.grade }));
         setActiveThcsGrade(payload.grade);
         setGrammarGradeFilter(payload.grade);
-        setUser(res.user);
         setAuthOpen(false);
         showToast(`Đăng ký thành công (Lớp ${payload.grade})!`, 'success');
       }
@@ -1439,7 +1604,14 @@ function MainApp() {
   const handleSignOut = async () => {
     try {
       await signOutSupabase();
+      cleanupRealtimeListeners();
+      hydratedUidRef.current = null;
+      hasHydratedCloudRef.current = false;
       setUser(null);
+      resetLocalPersonalState(null);
+      setSyncStatus('idle');
+      setSyncError('');
+      setPendingSyncCount(0);
       setAuthModalMode('login');
       setAuthError('');
       setAuthSuccess('');
