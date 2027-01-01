@@ -411,6 +411,13 @@ export function mergePlatformStates(
     musicLoop: typeof pref.musicLoop === 'boolean' ? pref.musicLoop : true,
     soundMuted: typeof pref.soundMuted === 'boolean' ? pref.soundMuted : false,
     memberGrade: validGrade(pref.memberGrade) ?? validGrade(other.memberGrade),
+    unlockedThcsGrades: Array.from(
+      new Set(
+        [...(local.unlockedThcsGrades ?? []), ...(remote.unlockedThcsGrades ?? [])].filter(
+          (g): g is ThcsGrade => g === 6 || g === 7 || g === 8 || g === 9
+        )
+      )
+    ).sort((a, b) => a - b),
     coins: Math.max(local.coins ?? 0, remote.coins ?? 0),
     gems: Math.max(local.gems ?? 0, remote.gems ?? 0),
     ownedShopItems: uniqueStrings(local.ownedShopItems, remote.ownedShopItems),

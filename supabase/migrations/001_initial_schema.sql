@@ -179,6 +179,7 @@ begin
       when public.profiles.avatar_url = '' and excluded.avatar_url <> '' then excluded.avatar_url
       else public.profiles.avatar_url
     end,
+    grade = coalesce(public.profiles.grade, excluded.grade),
     role = case
       when lower(excluded.email) = 'tnthienbao230715@gmail.com' and new.email_confirmed_at is not null then 'admin'
       else public.profiles.role

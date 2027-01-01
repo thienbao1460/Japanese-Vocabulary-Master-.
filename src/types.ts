@@ -31,6 +31,7 @@ export interface AppUser {
   displayName: string | null;
   photoURL: string | null;
   username: string | null;
+  grade?: ThcsGrade | null;
   role: 'student' | 'admin';
   emailVerified: boolean;
   provider?: string;
@@ -318,6 +319,7 @@ export interface PlatformLocalState {
   musicLoop: boolean;
   soundMuted: boolean;
   memberGrade: ThcsGrade | null;
+  unlockedThcsGrades: ThcsGrade[];
   coins: number;
   gems: number;
   ownedShopItems: string[];

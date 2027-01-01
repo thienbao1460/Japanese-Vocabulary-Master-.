@@ -40,6 +40,7 @@ export function createDefaultPlatformState(): PlatformLocalState {
     musicLoop: true,
     soundMuted: false,
     memberGrade: null,
+    unlockedThcsGrades: [],
     coins: 0,
     gems: 0,
     ownedShopItems: [],
@@ -101,6 +102,15 @@ export function loadPlatformState(): PlatformLocalState {
         parsed.memberGrade === 9
           ? parsed.memberGrade
           : null,
+      unlockedThcsGrades: Array.isArray(parsed.unlockedThcsGrades)
+        ? Array.from(
+            new Set(
+              parsed.unlockedThcsGrades.filter(
+                (g): g is 6 | 7 | 8 | 9 => g === 6 || g === 7 || g === 8 || g === 9
+              )
+            )
+          ).sort((a, b) => a - b)
+        : [],
       coins: typeof parsed.coins === 'number' && Number.isFinite(parsed.coins) ? Math.max(0, Math.floor(parsed.coins)) : 0,
       gems: typeof parsed.gems === 'number' && Number.isFinite(parsed.gems) ? Math.max(0, Math.floor(parsed.gems)) : 0,
       ownedShopItems: Array.isArray(parsed.ownedShopItems) ? parsed.ownedShopItems : [],

@@ -73,7 +73,8 @@ export function setRememberMePreference(remember: boolean): void {
   }
 }
 
-// Custom auth storage adapter: respects "Ghi nhớ phiên đăng nhập" (localStorage vs sessionStorage)
+// Custom auth storage adapter: respects "Ghi nhớ phiên đăng nhập" (localStorage vs sessionStorage),
+// while always keeping PKCE code verifiers in localStorage so email/OAuth links opened in a new tab work.
 const adaptiveAuthStorage = {
   getItem: (key: string): string | null => {
     try {
@@ -84,7 +85,7 @@ const adaptiveAuthStorage = {
   },
   setItem: (key: string, value: string): void => {
     try {
-      if (getRememberMePreference()) {
+      if (getRememberMePreference() || key.includes('code-verifier')) {
         localStorage.setItem(key, value);
         sessionStorage.removeItem(key);
       } else {
@@ -105,12 +106,54 @@ const adaptiveAuthStorage = {
   },
 };
 
+export interface InitialAuthCallback {
+  code: string | null;
+  tokenHash: string | null;
+  type: string | null;
+  accessToken: string | null;
+  refreshToken: string | null;
+  errorCode: string | null;
+  errorDescription: string | null;
+}
+
+function captureInitialAuthCallback(): InitialAuthCallback {
+  if (typeof window === 'undefined') {
+    return {
+      code: null,
+      tokenHash: null,
+      type: null,
+      accessToken: null,
+      refreshToken: null,
+      errorCode: null,
+      errorDescription: null,
+    };
+  }
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashRaw = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  const hashParams = new URLSearchParams(hashRaw);
+  return {
+    code: searchParams.get('code'),
+    tokenHash: searchParams.get('token_hash'),
+    type: searchParams.get('type') || hashParams.get('type'),
+    accessToken: hashParams.get('access_token'),
+    refreshToken: hashParams.get('refresh_token'),
+    errorCode: searchParams.get('error_code') || hashParams.get('error_code'),
+    errorDescription: searchParams.get('error_description') || hashParams.get('error_description'),
+  };
+}
+
+export const INITIAL_AUTH_CALLBACK: InitialAuthCallback = captureInitialAuthCallback();
+
 export const supabase: SupabaseClient | null = supabaseEnabled
   ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true,
+        // Handled explicitly in App.tsx using INITIAL_AUTH_CALLBACK to prevent mount race conditions
+        // and guarantee password recovery links always open the dedicated Reset Password screen.
+        detectSessionInUrl: false,
         flowType: 'pkce',
         storage: adaptiveAuthStorage,
       },
@@ -120,32 +163,56 @@ export const supabase: SupabaseClient | null = supabaseEnabled
     })
   : null;
 
+export const DEFAULT_SITE_URL = 'https://thienbao1460.github.io/Japanese-Vocabulary-Master-./';
+
+export function getConfiguredSiteUrl(): string {
+  const raw = (import.meta.env.VITE_SITE_URL || DEFAULT_SITE_URL).trim();
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || isLocalSupabaseUrl(parsed.origin)) {
+      const normalizedPath = parsed.pathname.endsWith('/')
+        ? parsed.pathname
+        : `${parsed.pathname}/`;
+      return `${parsed.origin}${normalizedPath}`;
+    }
+  } catch {
+    // fall through to safe default
+  }
+  return DEFAULT_SITE_URL;
+}
+
 /**
  * Resolves the exact OAuth / password-reset redirect URL for:
- * - GitHub Pages (with base path /Japanese-Vocabulary-Master-/)
+ * - GitHub Pages (preserving base path /Japanese-Vocabulary-Master-./)
  * - AI Studio preview / Cloud Run
  * - Localhost dev server
  *
- * NOTE: `VITE_SITE_URL` is used strictly for the website address and auth redirects.
+ * For password recovery emails, always prefer the public HTTPS site URL when triggered
+ * from localhost or an ephemeral preview host so Gmail links never redirect to localhost:3000.
  */
-export function getAuthRedirectUrl(): string {
-  const defaultSiteUrl = 'https://thienbaodepzai.github.io/Japanese-Vocabulary-Master-/';
+export function getAuthRedirectUrl(purpose: 'oauth' | 'recovery' = 'oauth'): string {
+  const configuredSiteUrl = getConfiguredSiteUrl();
   if (typeof window === 'undefined') {
-    const raw = (import.meta.env.VITE_SITE_URL || defaultSiteUrl).trim();
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol === 'https:' || isLocalSupabaseUrl(parsed.origin)) {
-        return parsed.toString();
-      }
-    } catch {
-      // fall through to safe default
-    }
-    return defaultSiteUrl;
+    return configuredSiteUrl;
   }
-  const { origin, pathname } = window.location;
-  // Preserve GitHub Pages repository subpath cleanly while stripping hash/query
-  const cleanPath = pathname.endsWith('/') ? pathname : `${pathname.replace(/\/[^/]*$/, '')}/`;
-  return `${origin}${cleanPath}`;
+  const { origin, hostname, pathname } = window.location;
+  const isLocalHost = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  const isPreviewHost = /\.(run\.app|webcontainer\.io|googleusercontent\.com)$/i.test(hostname);
+  // Preserve repository subpath cleanly (only strip trailing .html filename, never strip repo names ending in ".")
+  const cleanPath = pathname.endsWith('/')
+    ? pathname
+    : /\.html?$/i.test(pathname)
+      ? pathname.replace(/\/[^/]*$/, '/')
+      : `${pathname}/`;
+  const currentUrl = `${origin}${cleanPath}`;
+
+  if (purpose === 'recovery') {
+    if ((isLocalHost || isPreviewHost) && configuredSiteUrl.startsWith('https://')) {
+      return configuredSiteUrl;
+    }
+    return currentUrl;
+  }
+  return currentUrl;
 }
 
 export function isAdminUser(user: AppUser | null | undefined): boolean {
@@ -264,6 +331,18 @@ export function formatSupabaseAuthError(err: unknown): string {
   }
   if (lower.includes('provider is not enabled')) {
     return 'Nhà cung cấp Google OAuth chưa được bật trong Supabase Dashboard → Authentication → Providers → Google.';
+  }
+  if (lower.includes('new password should be different')) {
+    return 'Mật khẩu mới phải khác với mật khẩu cũ.';
+  }
+  if (lower.includes('otp_expired') || lower.includes('expired')) {
+    return 'Liên kết đặt lại mật khẩu đã hết hạn hoặc đã được sử dụng. Vui lòng yêu cầu gửi lại liên kết mới.';
+  }
+  if (lower.includes('code verifier') || lower.includes('invalid flow state')) {
+    return 'Liên kết đặt lại mật khẩu được mở ở trình duyệt/thiết bị khác. Vui lòng yêu cầu gửi lại liên kết ngay trên trình duyệt này.';
+  }
+  if (lower.includes('auth session missing')) {
+    return 'Phiên đặt lại mật khẩu chưa được kích hoạt hoặc đã hết hạn. Vui lòng bấm lại liên kết trong email mới nhất.';
   }
   if (lower.includes('redirect_uri') || lower.includes('not allowed')) {
     return `URL chuyển hướng chưa được thêm vào Supabase Dashboard → Authentication → URL Configuration → Redirect URLs.`;

@@ -27,6 +27,7 @@ import {
 import {
   ADMIN_EMAIL,
   formatSupabaseAuthError,
+  INITIAL_AUTH_CALLBACK,
   isAdminUser,
   supabase,
   supabaseEnabled as firebaseEnabled,
@@ -105,6 +106,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { AuthModal, AuthModalMode } from './components/AuthModal';
+import { ResetPasswordScreen } from './components/ResetPasswordScreen';
 import { MusicPlayerWidget } from './components/MusicPlayerWidget';
 import { CommandMenu } from './components/CommandMenu';
 import { DashboardView } from './views/DashboardView';
@@ -172,6 +174,14 @@ function MainApp() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authSuccess, setAuthSuccess] = useState('');
+  const [resetPageOpen, setResetPageOpen] = useState<boolean>(
+    () =>
+      INITIAL_AUTH_CALLBACK.type === 'recovery' &&
+      Boolean(INITIAL_AUTH_CALLBACK.accessToken || INITIAL_AUTH_CALLBACK.tokenHash)
+  );
+  const [resetPageDone, setResetPageDone] = useState(false);
+  const [resetPageEmail, setResetPageEmail] = useState<string | null>(null);
+  const authCallbackStartedRef = useRef(false);
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
@@ -714,6 +724,13 @@ function MainApp() {
           savePlatformUpdatedAt(nextTs);
           lastRemotePlatformJsonRef.current = remoteSettings.stateJson;
         }
+        if (!mergedPlatform.memberGrade && targetUser.grade) {
+          mergedPlatform = { ...mergedPlatform, memberGrade: targetUser.grade };
+          setPlatformState(mergedPlatform);
+          platformStateRef.current = mergedPlatform;
+          setActiveThcsGrade(targetUser.grade);
+          setGrammarGradeFilter(targetUser.grade);
+        }
         const mergedPlatformJson = serializePlatformForCloud(mergedPlatform);
         const shouldPushPlatform =
           !remoteSettings || mergedPlatformJson !== remoteSettings.stateJson;
@@ -974,19 +991,101 @@ function MainApp() {
       }
     };
 
+    const cleanAuthUrlParams = () => {
+      try {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } catch {
+        // ignore history errors
+      }
+    };
+
+    const enterResetPage = (emailHint?: string | null) => {
+      setResetPageDone(false);
+      setResetPageEmail(emailHint ?? null);
+      setResetPageOpen(true);
+      setAuthOpen(false);
+      setAuthError('');
+      setAuthSuccess('');
+    };
+
+    const openForgotWithError = (err: unknown) => {
+      setResetPageOpen(false);
+      setAuthModalMode('forgot');
+      setAuthSuccess('');
+      setAuthError(formatSupabaseAuthError(err));
+      setAuthOpen(true);
+    };
+
+    const cb = INITIAL_AUTH_CALLBACK;
+    const hasCallback = Boolean(
+      cb.errorCode || cb.errorDescription || cb.tokenHash || cb.code || (cb.accessToken && cb.refreshToken)
+    );
+
+    if (hasCallback && !authCallbackStartedRef.current) {
+      authCallbackStartedRef.current = true;
+      // Clear query/hash immediately so tokens never stay in browser history/address bar
+      cleanAuthUrlParams();
+
+      if (cb.errorCode || cb.errorDescription) {
+        openForgotWithError(cb.errorCode || cb.errorDescription);
+      } else if (cb.tokenHash && cb.type === 'recovery') {
+        void supabase.auth
+          .verifyOtp({ token_hash: cb.tokenHash, type: 'recovery' })
+          .then(({ data, error }) => {
+            if (error || !data.session) {
+              openForgotWithError(error || 'otp_expired');
+              return;
+            }
+            enterResetPage(data.session.user.email);
+            void handleSessionUser(data.session.user);
+          });
+      } else if (cb.accessToken && cb.refreshToken) {
+        const isRecovery = cb.type === 'recovery';
+        if (isRecovery) enterResetPage(null);
+        void supabase.auth
+          .setSession({ access_token: cb.accessToken, refresh_token: cb.refreshToken })
+          .then(({ data, error }) => {
+            if (error || !data.session) {
+              if (isRecovery) openForgotWithError(error || 'otp_expired');
+              return;
+            }
+            if (isRecovery) {
+              enterResetPage(data.session.user.email);
+            }
+            void handleSessionUser(data.session.user);
+          });
+      } else if (cb.code) {
+        const isRecoveryHint = cb.type === 'recovery';
+        if (isRecoveryHint) enterResetPage(null);
+        void supabase.auth.exchangeCodeForSession(cb.code).then(({ data, error }) => {
+          if (error || !data.session) {
+            openForgotWithError(error || 'code verifier');
+            return;
+          }
+          const redirectType = (data as { redirectType?: string | null }).redirectType;
+          if (redirectType === 'recovery' || isRecoveryHint) {
+            enterResetPage(data.session.user.email);
+          }
+          void handleSessionUser(data.session.user);
+        });
+      } else if (cb.type === 'recovery') {
+        openForgotWithError('otp_expired');
+      }
+    }
+
     // Initial session restore on page reload / browser reopen
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      void handleSessionUser(data.session?.user ?? null);
-    });
+    if (!hasCallback) {
+      void supabase.auth.getSession().then(({ data }) => {
+        if (!active) return;
+        void handleSessionUser(data.session?.user ?? null);
+      });
+    }
 
     const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
       if (event === 'PASSWORD_RECOVERY') {
-        setAuthModalMode('reset');
-        setAuthError('');
-        setAuthSuccess('Vui lòng nhập mật khẩu mới cho tài khoản của bạn.');
-        setAuthOpen(true);
+        enterResetPage(session?.user?.email ?? null);
+        cleanAuthUrlParams();
       }
       // Defer async profile fetch slightly to avoid Supabase auth lock deadlocks
       window.setTimeout(() => {
@@ -1072,6 +1171,8 @@ function MainApp() {
     const mine = leaderboard.find((e) => e.id === user.uid);
     if (mine && mine.grade) {
       setPlatformState((prev) => (prev.memberGrade === null ? { ...prev, memberGrade: mine.grade } : prev));
+      setActiveThcsGrade(mine.grade);
+      setGrammarGradeFilter(mine.grade);
     }
   }, [user, leaderboard, platformState.memberGrade]);
 
@@ -1276,9 +1377,12 @@ function MainApp() {
         );
         setAuthModalMode('login');
       } else {
+        setPlatformState((prev) => ({ ...prev, memberGrade: payload.grade }));
+        setActiveThcsGrade(payload.grade);
+        setGrammarGradeFilter(payload.grade);
         setUser(res.user);
         setAuthOpen(false);
-        showToast('Đăng ký và đăng nhập thành công!', 'success');
+        showToast(`Đăng ký thành công (Lớp ${payload.grade})!`, 'success');
       }
     } catch (err) {
       setAuthError(formatSupabaseAuthError(err));
@@ -1322,6 +1426,7 @@ function MainApp() {
     try {
       await updateUserPassword(newPassword);
       setAuthSuccess('Đã cập nhật mật khẩu mới thành công!');
+      setResetPageDone(true);
       setAuthModalMode('login');
       showToast('Đã đổi mật khẩu thành công!', 'success');
     } catch (err) {
@@ -2222,7 +2327,59 @@ function MainApp() {
     }));
   }, []);
 
+  const handleUnlockThcsGrade = useCallback(
+    (grade: ThcsGrade, score: number) => {
+      const alreadyUnlocked = (platformStateRef.current.unlockedThcsGrades ?? []).includes(grade);
+      setPlatformState((prev) => {
+        const current = prev.unlockedThcsGrades ?? [];
+        if (current.includes(grade)) return prev;
+        return {
+          ...prev,
+          unlockedThcsGrades: [...current, grade].sort((a, b) => a - b),
+          coins: prev.coins + 20,
+        };
+      });
+      if (!alreadyUnlocked) {
+        playSfx('success', platformStateRef.current.soundMuted);
+        awardXp(
+          'quiz',
+          `Thi lên Lớp ${grade} thành công (${score}%)`,
+          50,
+          `promote_grade_${grade}`
+        );
+        showToast(`Chúc mừng! Bạn đã mở khóa Lớp ${grade} (+50 XP · +20 Xu)!`, 'success');
+      }
+    },
+    [awardXp, showToast]
+  );
+
   const legacyPrivateCount = legacyCatalog?.decks.length ?? 0;
+
+  if (resetPageOpen) {
+    return (
+      <ResetPasswordScreen
+        email={resetPageEmail ?? user?.email ?? null}
+        loading={authLoading}
+        error={authError}
+        done={resetPageDone}
+        onSubmit={handleResetPassword}
+        onContinueToApp={() => {
+          setResetPageOpen(false);
+          setResetPageDone(false);
+          setAuthError('');
+          setAuthSuccess('');
+        }}
+        onBackToForgot={() => {
+          setResetPageOpen(false);
+          setResetPageDone(false);
+          setAuthError('');
+          setAuthSuccess('');
+          setAuthModalMode('forgot');
+          setAuthOpen(true);
+        }}
+      />
+    );
+  }
 
   return (
     <LayoutShell
@@ -2305,6 +2462,7 @@ function MainApp() {
           onToggleKanaMastered={handleToggleKanaMastered}
           onToggleKanjiMastered={handleToggleKanjiMastered}
           onAddThcsStudySeconds={handleAddThcsStudySeconds}
+          onUnlockThcsGrade={handleUnlockThcsGrade}
         />
       )}
 

@@ -1,5 +1,5 @@
 import { Session, User as SupabaseUser } from '@supabase/supabase-js';
-import { AppUser } from '../types';
+import { AppUser, ThcsGrade } from '../types';
 import {
   ADMIN_EMAIL,
   formatSupabaseAuthError,
@@ -14,12 +14,18 @@ import {
   usernameToInternalEmail,
 } from './supabase';
 
+function parseThcsGrade(raw: unknown): ThcsGrade | null {
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  return n === 6 || n === 7 || n === 8 || n === 9 ? n : null;
+}
+
 export function mapSupabaseUserToAppUser(
   u: SupabaseUser | null,
   profileRow?: {
     full_name?: string | null;
     username?: string | null;
     avatar_url?: string | null;
+    grade?: number | null;
     role?: string | null;
   } | null
 ): AppUser | null {
@@ -53,12 +59,15 @@ export function mapSupabaseUserToAppUser(
     (typeof meta.picture === 'string' && meta.picture.trim()) ||
     null;
 
+  const grade = parseThcsGrade(profileRow?.grade) ?? parseThcsGrade(meta.grade);
+
   return {
     uid: u.id,
     email,
     displayName,
     photoURL,
     username,
+    grade,
     role,
     emailVerified,
     provider: u.app_metadata?.provider ?? 'username',
@@ -70,7 +79,7 @@ export async function fetchAppUserWithProfile(sessionUser: SupabaseUser | null):
   try {
     const { data } = await supabase
       .from('profiles')
-      .select('full_name, username, avatar_url, role')
+      .select('full_name, username, avatar_url, grade, role')
       .eq('id', sessionUser.id)
       .maybeSingle();
     return mapSupabaseUserToAppUser(sessionUser, data);
@@ -126,6 +135,7 @@ export async function checkUsernameAvailable(
 export interface RegisterPayload {
   username: string;
   password: string;
+  grade: ThcsGrade;
 }
 
 export async function registerWithSupabase(payload: RegisterPayload): Promise<{
@@ -136,12 +146,16 @@ export async function registerWithSupabase(payload: RegisterPayload): Promise<{
     throw new Error('Supabase chưa được cấu hình (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
   }
   const cleanUsername = payload.username.trim().toLowerCase();
+  const safeGrade = parseThcsGrade(payload.grade);
 
   if (!isValidUsername(cleanUsername)) {
     throw new Error('Tên đăng nhập gồm 3–30 ký tự: chữ thường không dấu, số, dấu . _ -');
   }
   if (!payload.password || payload.password.length < 6) {
     throw new Error('Mật khẩu cần ít nhất 6 ký tự.');
+  }
+  if (!safeGrade) {
+    throw new Error('Vui lòng chọn lớp học (Lớp 6, 7, 8 hoặc 9).');
   }
 
   // Server-side uniqueness check via Edge Function if deployed (no PII exposed)
@@ -159,6 +173,7 @@ export async function registerWithSupabase(payload: RegisterPayload): Promise<{
       data: {
         full_name: cleanUsername,
         username: cleanUsername,
+        grade: safeGrade,
       },
     },
   });
@@ -175,9 +190,18 @@ export async function registerWithSupabase(payload: RegisterPayload): Promise<{
     throw new Error(formatSupabaseAuthError(error));
   }
 
+  // Best-effort ensure public.profiles.grade is persisted immediately when session is active
+  if (data.session && data.user) {
+    await supabase
+      .from('profiles')
+      .update({ grade: safeGrade })
+      .eq('id', data.user.id)
+      .then(() => undefined, () => undefined);
+  }
+
   const needsEmailConfirmation = !data.session;
   const appUser = data.user ? await fetchAppUserWithProfile(data.user) : null;
-  return { user: appUser, needsEmailConfirmation };
+  return { user: appUser ? { ...appUser, grade: appUser.grade ?? safeGrade } : null, needsEmailConfirmation };
 }
 
 /**
@@ -287,7 +311,7 @@ export async function signInWithGoogleSupabase(): Promise<void> {
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: getAuthRedirectUrl(),
+      redirectTo: getAuthRedirectUrl('oauth'),
       queryParams: {
         prompt: 'select_account',
       },
@@ -299,18 +323,34 @@ export async function signInWithGoogleSupabase(): Promise<void> {
 }
 
 export async function sendPasswordResetEmail(email: string): Promise<void> {
-  if (!supabase) {
+  if (!supabase || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
     throw new Error('Supabase chưa được cấu hình (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
   }
   const cleanEmail = email.trim().toLowerCase();
   if (!isValidEmail(cleanEmail)) {
     throw new Error('Vui lòng nhập địa chỉ email hợp lệ.');
   }
-  const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-    redirectTo: getAuthRedirectUrl(),
+  const redirectTo = getAuthRedirectUrl('recovery');
+  // Call /auth/v1/recover without PKCE code_challenge so the emailed link works
+  // across browsers, phones, Gmail in-app webviews, and when triggered from preview/localhost.
+  const url = `${SUPABASE_URL.replace(/\/+$/, '')}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTo)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_ANON_KEY,
+    },
+    body: JSON.stringify({ email: cleanEmail }),
   });
-  if (error) {
-    throw new Error(formatSupabaseAuthError(error));
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    const msg =
+      (typeof errBody?.msg === 'string' && errBody.msg) ||
+      (typeof errBody?.error_description === 'string' && errBody.error_description) ||
+      (typeof errBody?.message === 'string' && errBody.message) ||
+      (typeof errBody?.error === 'string' && errBody.error) ||
+      `HTTP ${res.status}`;
+    throw new Error(formatSupabaseAuthError(msg));
   }
 }
 

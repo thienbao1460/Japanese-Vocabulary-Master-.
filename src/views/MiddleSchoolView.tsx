@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Award,
   BookOpen,
   CheckCircle2,
   ChevronLeft,
@@ -13,13 +14,16 @@ import {
   GraduationCap,
   History,
   Layers,
+  Lock,
   PenTool,
   Play,
   RefreshCw,
   RotateCcw,
   Star,
+  Unlock,
   Upload,
   Volume2,
+  XCircle,
 } from 'lucide-react';
 import {
   Bar,
@@ -64,6 +68,7 @@ interface MiddleSchoolViewProps {
   onToggleKanaMastered: (char: string) => void;
   onToggleKanjiMastered: (char: string) => void;
   onAddThcsStudySeconds: (grade: ThcsGrade, seconds: number) => void;
+  onUnlockThcsGrade?: (grade: ThcsGrade, score: number) => void;
 }
 
 const GRADE_LABEL_JP: Record<ThcsGrade, string> = {
@@ -215,6 +220,51 @@ function buildExerciseQuestions(
   });
 }
 
+function buildPromotionExamQuestions(pool: UnifiedWord[], count: number): ExerciseQuestion[] {
+  const unique = pool.filter((w) => w.japanese && w.meaningVi);
+  if (unique.length === 0) return [];
+  const shuffled = [...unique].sort(() => Math.random() - 0.5).slice(0, Math.min(count, unique.length));
+  return shuffled.map((word, idx) => {
+    const direction: 'jp-to-vi' | 'vi-to-jp' = idx % 2 === 0 ? 'jp-to-vi' : 'vi-to-jp';
+    if (direction === 'jp-to-vi') {
+      const distractors = unique
+        .filter((x) => x.id !== word.id && x.meaningVi !== word.meaningVi)
+        .sort(() => Math.random() - 0.5)
+        .slice(0, 3)
+        .map((x) => x.meaningVi);
+      const options = [word.meaningVi, ...distractors].sort(() => Math.random() - 0.5);
+      const viBase = word.meaningVi.split(/[\/,;()]/)[0]?.trim() || word.meaningVi;
+      return {
+        word,
+        direction,
+        prompt: word.japanese,
+        hint: `${word.hiragana}${word.romaji ? ` · ${word.romaji}` : ''}`,
+        options,
+        correctDisplay: word.meaningVi,
+        acceptedAnswers: [word.meaningVi, viBase],
+      };
+    }
+    const distractors = unique
+      .filter((x) => x.id !== word.id && x.japanese !== word.japanese)
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 3)
+      .map((x) => x.japanese);
+    const options = [word.japanese, ...distractors].sort(() => Math.random() - 0.5);
+    return {
+      word,
+      direction,
+      prompt: word.meaningVi,
+      hint: word.meaningEn || 'Chọn từ tiếng Nhật tương ứng',
+      options,
+      correctDisplay: `${word.japanese}${word.hiragana && word.hiragana !== word.japanese ? ` (${word.hiragana})` : ''}`,
+      acceptedAnswers: [word.japanese, word.hiragana, word.romaji].filter(Boolean),
+    };
+  });
+}
+
+const PROMOTION_PASS_SCORE = 70;
+const PROMOTION_QUESTION_COUNT = 10;
+
 function formatDuration(seconds: number): string {
   if (seconds < 60) return `${seconds} giây`;
   const mins = Math.floor(seconds / 60);
@@ -242,9 +292,56 @@ export function MiddleSchoolView({
   onToggleKanaMastered,
   onToggleKanjiMastered,
   onAddThcsStudySeconds,
+  onUnlockThcsGrade,
 }: MiddleSchoolViewProps) {
   const [internalGrade, setInternalGrade] = useState<ThcsGrade>(6);
   const selectedGrade = controlledGrade ?? internalGrade;
+
+  // Sequential grade unlock calculation:
+  // - Admin can access all 4 grades.
+  // - Learners start with 6..memberGrade unlocked (default memberGrade = 6).
+  // - Additional grades unlock strictly in order (6 → 7 → 8 → 9) via "Thi lên lớp".
+  const baseGrade: ThcsGrade = platformState.memberGrade ?? 6;
+  const maxUnlockedGrade: ThcsGrade = useMemo(() => {
+    if (isAdmin) return 9;
+    const unlockedSet = new Set<number>(platformState.unlockedThcsGrades ?? []);
+    let maxG: ThcsGrade = baseGrade;
+    for (const g of THCS_GRADES) {
+      if (g <= baseGrade) continue;
+      if (unlockedSet.has(g)) {
+        maxG = g;
+      } else {
+        break;
+      }
+    }
+    return maxG;
+  }, [isAdmin, baseGrade, platformState.unlockedThcsGrades]);
+
+  const isGradeUnlocked = (g: ThcsGrade) => isAdmin || g <= maxUnlockedGrade;
+  const nextLockedGrade: ThcsGrade | null =
+    !isAdmin && maxUnlockedGrade < 9 ? ((maxUnlockedGrade + 1) as ThcsGrade) : null;
+  const isSelectedUnlocked = isGradeUnlocked(selectedGrade);
+
+  // Promotion exam ("Thi lên lớp") state
+  const [examPhase, setExamPhase] = useState<'intro' | 'running' | 'result'>('intro');
+  const [examTargetGrade, setExamTargetGrade] = useState<ThcsGrade | null>(null);
+  const [examQuestions, setExamQuestions] = useState<ExerciseQuestion[]>([]);
+  const [examIdx, setExamIdx] = useState(0);
+  const [examPicked, setExamPicked] = useState<string | null>(null);
+  const [examFeedback, setExamFeedback] = useState<{ ok: boolean; answer: string } | null>(null);
+  const [examCorrect, setExamCorrect] = useState(0);
+  const [examWrongItems, setExamWrongItems] = useState<ThcsExerciseWrongItem[]>([]);
+  const [examScore, setExamScore] = useState(0);
+  const [justPassedGrade, setJustPassedGrade] = useState<ThcsGrade | null>(null);
+  const examTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (examTimerRef.current !== null) {
+        window.clearTimeout(examTimerRef.current);
+      }
+    };
+  }, []);
 
   // Main 2 sections: A. Từ vựng | B. Ngữ pháp & Cách viết
   const [mainSection, setMainSection] = useState<'vocab' | 'grammar'>('vocab');
@@ -273,13 +370,14 @@ export function MiddleSchoolView({
   const [exTimeLeft, setExTimeLeft] = useState(0);
   const [exStartedAt, setExStartedAt] = useState(0);
 
-  // Track real study time while user is actively viewing this grade
+  // Track real study time while user is actively viewing an unlocked grade
   useEffect(() => {
+    if (!isSelectedUnlocked) return;
     const interval = window.setInterval(() => {
       onAddThcsStudySeconds(selectedGrade, 15);
     }, 15000);
     return () => window.clearInterval(interval);
-  }, [selectedGrade, onAddThcsStudySeconds]);
+  }, [selectedGrade, isSelectedUnlocked, onAddThcsStudySeconds]);
 
   const decksByGrade = useMemo(() => {
     const map: Record<ThcsGrade, VocabDeck[]> = { 6: [], 7: [], 8: [], 9: [] };
@@ -429,6 +527,134 @@ export function MiddleSchoolView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exRunning, exFinished, exTimeLeft]);
 
+  const clearExamTimer = () => {
+    if (examTimerRef.current !== null) {
+      window.clearTimeout(examTimerRef.current);
+      examTimerRef.current = null;
+    }
+  };
+
+  const resetPromotionExam = () => {
+    clearExamTimer();
+    setExamPhase('intro');
+    setExamTargetGrade(null);
+    setExamQuestions([]);
+    setExamIdx(0);
+    setExamPicked(null);
+    setExamFeedback(null);
+    setExamCorrect(0);
+    setExamWrongItems([]);
+    setExamScore(0);
+    setJustPassedGrade(null);
+  };
+
+  const buildPromotionPool = (targetGrade: ThcsGrade): UnifiedWord[] => {
+    const prevGrade = Math.max(6, targetGrade - 1) as ThcsGrade;
+    const collectForGrade = (g: ThcsGrade): UnifiedWord[] => {
+      const excelItems: UnifiedWord[] = [];
+      for (const d of decksByGrade[g]) {
+        const items = vocab.filter((v) => v.deckId === d.id);
+        if (items.length > 0) {
+          excelItems.push(...chunkIntoLessons(items, g, d.title).flatMap((l) => l.words));
+        }
+      }
+      const refItems = mapRefLessons(
+        getReferenceLessonsByGrade(g),
+        platformState.thcsLearnedWords,
+        platformState.thcsBookmarkedWords
+      ).flatMap((l) => l.words);
+      return [...excelItems, ...refItems];
+    };
+
+    const dedupe = (items: UnifiedWord[]) => {
+      const seen = new Set<string>();
+      const out: UnifiedWord[] = [];
+      for (const w of items) {
+        const key = `${w.japanese.trim().toLowerCase()}|${w.meaningVi.trim().toLowerCase()}`;
+        if (!w.japanese || !w.meaningVi || seen.has(key)) continue;
+        seen.add(key);
+        out.push(w);
+      }
+      return out;
+    };
+
+    let pool = dedupe(collectForGrade(prevGrade));
+    if (pool.length < PROMOTION_QUESTION_COUNT) {
+      const fallback: UnifiedWord[] = [...pool];
+      for (const g of THCS_GRADES) {
+        if (g < prevGrade) fallback.push(...collectForGrade(g));
+      }
+      pool = dedupe(fallback);
+    }
+    return pool;
+  };
+
+  const promotionPoolForSelected = useMemo(() => {
+    if (isSelectedUnlocked || selectedGrade <= 6) return [];
+    return buildPromotionPool(selectedGrade);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGrade, isSelectedUnlocked, decksByGrade, vocab, platformState.thcsLearnedWords, platformState.thcsBookmarkedWords]);
+
+  const startPromotionExam = (targetGrade: ThcsGrade) => {
+    clearExamTimer();
+    const pool = buildPromotionPool(targetGrade);
+    const qs = buildPromotionExamQuestions(pool, PROMOTION_QUESTION_COUNT);
+    if (qs.length === 0) return;
+    setExamTargetGrade(targetGrade);
+    setExamQuestions(qs);
+    setExamIdx(0);
+    setExamPicked(null);
+    setExamFeedback(null);
+    setExamCorrect(0);
+    setExamWrongItems([]);
+    setExamScore(0);
+    setJustPassedGrade(null);
+    setExamPhase('running');
+  };
+
+  const handleAnswerPromotion = (option: string) => {
+    if (examFeedback || examPhase !== 'running') return;
+    const q = examQuestions[examIdx];
+    const targetVal = q.direction === 'jp-to-vi' ? q.word.meaningVi : q.word.japanese;
+    const isOk = option === targetVal;
+    const nextCorrect = isOk ? examCorrect + 1 : examCorrect;
+    const nextWrong = isOk
+      ? examWrongItems
+      : [
+          ...examWrongItems,
+          {
+            question: q.prompt,
+            userAnswer: option,
+            correctAnswer: q.correctDisplay,
+            reading: q.word.hiragana,
+          },
+        ];
+
+    setExamPicked(option);
+    setExamCorrect(nextCorrect);
+    setExamWrongItems(nextWrong);
+    setExamFeedback({ ok: isOk, answer: q.correctDisplay });
+
+    clearExamTimer();
+    examTimerRef.current = window.setTimeout(() => {
+      examTimerRef.current = null;
+      if (examIdx + 1 >= examQuestions.length) {
+        const finalScore = Math.round((nextCorrect / Math.max(1, examQuestions.length)) * 100);
+        setExamScore(finalScore);
+        setExamPhase('result');
+        const target = examTargetGrade ?? selectedGrade;
+        if (finalScore >= PROMOTION_PASS_SCORE) {
+          setJustPassedGrade(target);
+          onUnlockThcsGrade?.(target, finalScore);
+        }
+      } else {
+        setExamIdx((i) => i + 1);
+        setExamPicked(null);
+        setExamFeedback(null);
+      }
+    }, 850);
+  };
+
   const handleSelectGrade = (grade: ThcsGrade) => {
     if (onSelectGrade) onSelectGrade(grade);
     else setInternalGrade(grade);
@@ -438,6 +664,7 @@ export function MiddleSchoolView({
     setShowMeaning(false);
     setExRunning(false);
     setExFinished(false);
+    resetPromotionExam();
   };
 
   const handleToggleWordLearned = (word: UnifiedWord) => {
@@ -581,6 +808,8 @@ export function MiddleSchoolView({
           {THCS_GRADES.map((grade) => {
             const p = gradeProgressMap[grade];
             const isActive = grade === selectedGrade;
+            const unlocked = isGradeUnlocked(grade);
+            const isNextExam = !unlocked && grade === nextLockedGrade;
             return (
               <button
                 key={grade}
@@ -589,51 +818,450 @@ export function MiddleSchoolView({
                 className={`text-left p-4 rounded-xl border transition-all cursor-pointer space-y-2 ${
                   isActive
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-xs'
-                    : 'border-[var(--border-subtle)] bg-[var(--surface-muted)]/55 hover:border-[var(--accent)]/50'
+                    : unlocked
+                    ? 'border-[var(--border-subtle)] bg-[var(--surface-muted)]/55 hover:border-[var(--accent)]/50'
+                    : 'border-dashed border-[var(--border-subtle)] bg-[var(--surface-muted)]/30 opacity-85 hover:opacity-100 hover:border-[var(--accent)]/50'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span
-                    className={`text-lg font-bold ${
-                      isActive ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'
+                    className={`text-lg font-bold inline-flex items-center gap-1.5 ${
+                      isActive ? 'text-[var(--accent)]' : unlocked ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'
                     }`}
                   >
+                    {!unlocked && <Lock className="w-4 h-4 shrink-0" />}
                     Lớp {grade}
                   </span>
-                  <span className="text-[11px] font-jp text-[var(--text-secondary)]">
-                    {GRADE_LABEL_JP[grade]}
-                  </span>
+                  {unlocked ? (
+                    <span className="text-[11px] font-jp text-[var(--text-secondary)]">
+                      {GRADE_LABEL_JP[grade]}
+                    </span>
+                  ) : (
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${
+                        isNextExam
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                      }`}
+                    >
+                      {isNextExam ? 'Thi lên lớp' : 'Đã khóa'}
+                    </span>
+                  )}
                 </div>
-                <div className="text-xs text-[var(--text-secondary)] tabular-nums">
-                  {p.deckCount} bộ Excel · {p.learnedWords}/{p.totalWords} từ đã học
-                </div>
-                <div className="space-y-1">
-                  <div className="h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{ width: `${p.completionPct}%`, backgroundColor: 'var(--accent)' }}
-                    />
+                {unlocked ? (
+                  <>
+                    <div className="text-xs text-[var(--text-secondary)] tabular-nums">
+                      {p.deckCount} bộ Excel · {p.learnedWords}/{p.totalWords} từ đã học
+                    </div>
+                    <div className="space-y-1">
+                      <div className="h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{ width: `${p.completionPct}%`, backgroundColor: 'var(--accent)' }}
+                        />
+                      </div>
+                      <div className="text-[11px] font-mono-num text-[var(--text-secondary)]">
+                        Hoàn thành {p.completionPct}%
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="space-y-1 pt-0.5">
+                    <div className="text-xs text-[var(--text-secondary)]">
+                      {isNextExam
+                        ? `Đạt ≥ ${PROMOTION_PASS_SCORE}% bài thi Lớp ${grade - 1} để mở`
+                        : `Cần mở khóa Lớp ${grade - 1} trước`}
+                    </div>
+                    <div className="text-[11px] font-semibold text-[var(--accent)]">
+                      {isNextExam ? 'Bấm để thi lên lớp →' : 'Khóa theo thứ tự 6→7→8→9'}
+                    </div>
                   </div>
-                  <div className="text-[11px] font-mono-num text-[var(--text-secondary)]">
-                    Hoàn thành {p.completionPct}%
-                  </div>
-                </div>
+                )}
               </button>
             );
           })}
         </div>
       </section>
 
+      {/* Locked Grade / Sequential Promotion Exam Panel */}
+      {(!isSelectedUnlocked || (justPassedGrade === selectedGrade && examPhase === 'result')) ? (
+        <section className="rounded-2xl border theme-surface p-6 sm:p-8 space-y-6">
+          {/* Sequential Roadmap Strip */}
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+            {THCS_GRADES.map((g, i) => {
+              const unlocked = isGradeUnlocked(g);
+              const isNext = g === nextLockedGrade;
+              const isPassedNow = g === justPassedGrade;
+              return (
+                <div key={g} className="inline-flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectGrade(g)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-semibold cursor-pointer transition-colors ${
+                      unlocked || isPassedNow
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : isNext
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--surface-muted)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {unlocked || isPassedNow ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Lock className="w-3.5 h-3.5" />
+                    )}
+                    Lớp {g}
+                  </button>
+                  {i < THCS_GRADES.length - 1 && (
+                    <ArrowRight className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Case 1: Far-locked grade (must unlock earlier grade first) */}
+          {!isSelectedUnlocked && nextLockedGrade !== null && selectedGrade > nextLockedGrade && (
+            <div className="max-w-lg mx-auto text-center space-y-4 py-4">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--surface-muted)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
+                <Lock className="w-7 h-7" />
+              </div>
+              <h3 className="font-display text-xl font-bold text-[var(--text-primary)]">
+                Lớp {selectedGrade} đang khóa
+              </h3>
+              <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                Hệ thống mở khóa theo đúng thứ tự từ thấp lên cao. Để vào học <strong className="text-[var(--text-primary)]">Lớp {selectedGrade}</strong>, bạn cần vượt qua bài thi lên <strong className="text-[var(--text-primary)]">Lớp {selectedGrade - 1}</strong> trước.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => handleSelectGrade(nextLockedGrade)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] text-sm font-semibold cursor-pointer transition-colors"
+                >
+                  <Award className="w-4 h-4" />
+                  Làm bài thi lên Lớp {nextLockedGrade}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectGrade(maxUnlockedGrade)}
+                  className="px-4 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] text-sm font-semibold text-[var(--text-primary)] cursor-pointer hover:border-[var(--accent)]/50 transition-colors"
+                >
+                  Quay về Lớp {maxUnlockedGrade}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Case 2: Next sequential grade — Intro */}
+          {!isSelectedUnlocked && selectedGrade === nextLockedGrade && examPhase === 'intro' && (
+            <div className="max-w-xl mx-auto text-center space-y-5 py-2">
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex items-center justify-center text-[var(--accent)]">
+                <Award className="w-8 h-8" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="font-display text-2xl font-bold text-[var(--text-primary)]">
+                  Thi lên Lớp {selectedGrade}
+                </h3>
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                  Hoàn thành bài kiểm tra tổng hợp kiến thức <strong className="text-[var(--text-primary)]">Lớp {selectedGrade - 1}</strong> để mở khóa toàn bộ bài học, bài tập và ngữ pháp <strong className="text-[var(--text-primary)]">Lớp {selectedGrade}</strong>.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-[var(--surface-muted)] border border-[var(--border-subtle)]">
+                  <div className="text-[var(--text-secondary)]">Số câu hỏi</div>
+                  <div className="text-base font-bold text-[var(--text-primary)] mt-0.5 tabular-nums">
+                    {Math.min(PROMOTION_QUESTION_COUNT, promotionPoolForSelected.length)} câu
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[var(--surface-muted)] border border-[var(--border-subtle)]">
+                  <div className="text-[var(--text-secondary)]">Điều kiện đạt</div>
+                  <div className="text-base font-bold text-[var(--accent)] mt-0.5 tabular-nums">
+                    ≥ {PROMOTION_PASS_SCORE}%
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[var(--surface-muted)] border border-[var(--border-subtle)]">
+                  <div className="text-[var(--text-secondary)]">Thưởng vượt cấp</div>
+                  <div className="text-base font-bold text-[var(--text-primary)] mt-0.5">
+                    +50 XP · +20 Xu
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-xs text-[var(--text-secondary)]">
+                Dạng đề: Trắc nghiệm kết hợp <strong>Nhật → Việt</strong> và <strong>Việt → Nhật</strong> từ {promotionPoolForSelected.length} từ vựng Lớp {selectedGrade - 1} (bộ Excel + giáo trình chuẩn).
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => startPromotionExam(selectedGrade)}
+                  disabled={promotionPoolForSelected.length === 0}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] text-sm font-bold cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  <Play className="w-4 h-4" />
+                  Bắt đầu thi lên Lớp {selectedGrade}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectGrade((selectedGrade - 1) as ThcsGrade)}
+                  className="px-4 py-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] text-sm font-semibold text-[var(--text-primary)] cursor-pointer hover:border-[var(--accent)]/50 transition-colors"
+                >
+                  Ôn lại Lớp {selectedGrade - 1}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Case 3: Promotion Exam — Running */}
+          {examPhase === 'running' && examQuestions[examIdx] && (() => {
+            const q = examQuestions[examIdx];
+            const progressPct = Math.round(((examIdx + (examFeedback ? 1 : 0)) / Math.max(1, examQuestions.length)) * 100);
+            const targetVal = q.direction === 'jp-to-vi' ? q.word.meaningVi : q.word.japanese;
+            return (
+              <div className="max-w-2xl mx-auto space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                    <span className="px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+                      Thi lên Lớp {examTargetGrade ?? selectedGrade}
+                    </span>
+                    <span className="text-[var(--text-secondary)] tabular-nums">
+                      Câu {examIdx + 1} / {examQuestions.length}
+                    </span>
+                    <span className="text-[var(--text-secondary)]">
+                      · {q.direction === 'jp-to-vi' ? 'Nhật → Việt' : 'Việt → Nhật'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={resetPromotionExam}
+                    className="px-3 py-1 rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    Hủy bài thi
+                  </button>
+                </div>
+
+                <div className="h-2 rounded-full bg-[var(--surface-muted)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{ width: `${progressPct}%`, backgroundColor: 'var(--accent)' }}
+                  />
+                </div>
+
+                <div className="p-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/55 text-center space-y-2">
+                  <div className="text-xs font-medium text-[var(--text-secondary)]">
+                    {q.direction === 'jp-to-vi' ? 'Chọn nghĩa tiếng Việt đúng:' : 'Chọn từ tiếng Nhật tương ứng:'}
+                  </div>
+                  <div
+                    className={`font-bold text-[var(--text-primary)] ${
+                      q.direction === 'jp-to-vi' ? 'text-3xl sm:text-4xl font-jp' : 'text-xl sm:text-2xl'
+                    }`}
+                  >
+                    {q.prompt}
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)] font-jp">{q.hint}</div>
+                  {(q.direction === 'jp-to-vi' || examFeedback) && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => speakJapanese(q.word.hiragana || q.word.japanese)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] hover:border-[var(--accent)] text-xs font-semibold text-[var(--accent)] cursor-pointer transition-colors"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        Nghe phát âm
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {q.options.map((opt) => {
+                    const isPicked = examPicked === opt;
+                    const isCorrectOpt = opt === targetVal;
+                    let cls =
+                      'border-[var(--border-subtle)] bg-[var(--surface)] hover:border-[var(--accent)] text-[var(--text-primary)]';
+                    if (examFeedback) {
+                      if (isCorrectOpt) {
+                        cls = 'border-emerald-500 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200';
+                      } else if (isPicked) {
+                        cls = 'border-rose-500 bg-rose-500/15 text-rose-800 dark:text-rose-200';
+                      } else {
+                        cls = 'border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 text-[var(--text-secondary)] opacity-70';
+                      }
+                    }
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        disabled={Boolean(examFeedback)}
+                        onClick={() => handleAnswerPromotion(opt)}
+                        className={`p-4 rounded-xl border text-left font-semibold transition-all cursor-pointer disabled:cursor-default ${
+                          q.direction === 'vi-to-jp' ? 'font-jp text-lg' : 'text-sm'
+                        } ${cls}`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {examFeedback && (
+                  <div
+                    className={`text-center text-sm font-semibold ${
+                      examFeedback.ok
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-rose-700 dark:text-rose-300'
+                    }`}
+                  >
+                    {examFeedback.ok
+                      ? 'Chính xác!'
+                      : `Chưa đúng. Đáp án đúng là: ${examFeedback.answer}`}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Case 4: Promotion Exam — Result */}
+          {examPhase === 'result' && (() => {
+            const passed = examScore >= PROMOTION_PASS_SCORE;
+            const targetG = examTargetGrade ?? selectedGrade;
+            return (
+              <div className="max-w-2xl mx-auto space-y-5">
+                <div className="text-center space-y-3 py-2">
+                  <div
+                    className={`w-16 h-16 mx-auto rounded-2xl flex items-center justify-center border ${
+                      passed
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-300'
+                        : 'bg-rose-500/15 border-rose-500/40 text-rose-600 dark:text-rose-300'
+                    }`}
+                  >
+                    {passed ? <Unlock className="w-8 h-8" /> : <XCircle className="w-8 h-8" />}
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="font-display text-2xl font-bold text-[var(--text-primary)]">
+                      {passed
+                        ? `Đậu bài thi! Đã mở khóa Lớp ${targetG}`
+                        : `Chưa đạt yêu cầu lên Lớp ${targetG}`}
+                    </h3>
+                    <div className="text-3xl font-mono-num font-bold text-[var(--accent)]">
+                      {examScore}%
+                    </div>
+                    <p className="text-sm text-[var(--text-secondary)]">
+                      Đúng {examCorrect}/{examQuestions.length} câu · Yêu cầu tối thiểu {PROMOTION_PASS_SCORE}%
+                      {passed ? ' · Đã cộng +50 XP và +20 Xu (đồng bộ tự động lên tài khoản).' : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                    {passed ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={resetPromotionExam}
+                          className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] text-sm font-bold cursor-pointer transition-colors"
+                        >
+                          <GraduationCap className="w-4 h-4" />
+                          Vào học Lớp {targetG}
+                        </button>
+                        {targetG < 9 && (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectGrade((targetG + 1) as ThcsGrade)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] text-sm font-semibold text-[var(--text-primary)] cursor-pointer hover:border-[var(--accent)]/50 transition-colors"
+                          >
+                            Thi tiếp Lớp {targetG + 1}
+                            <ArrowRight className="w-4 h-4" />
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startPromotionExam(targetG)}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] text-sm font-bold cursor-pointer transition-colors"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                          Thi lại
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectGrade(Math.max(6, targetG - 1) as ThcsGrade)}
+                          className="px-4 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] text-sm font-semibold text-[var(--text-primary)] cursor-pointer hover:border-[var(--accent)]/50 transition-colors"
+                        >
+                          Quay về ôn Lớp {Math.max(6, targetG - 1)}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {examWrongItems.length > 0 && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/50 p-4 space-y-2.5">
+                    <div className="text-xs font-bold text-[var(--text-primary)]">
+                      Xem lại câu trả lời sai ({examWrongItems.length} câu)
+                    </div>
+                    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                      {examWrongItems.map((item, idx) => (
+                        <div
+                          key={`${item.question}_${idx}`}
+                          className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="font-bold text-[var(--text-primary)] font-jp">
+                              {item.question}
+                            </div>
+                            <div className="text-rose-600 dark:text-rose-400">
+                              Bạn chọn: {item.userAnswer}
+                            </div>
+                            <div className="text-emerald-700 dark:text-emerald-300 font-semibold">
+                              Đáp án đúng: {item.correctAnswer}
+                            </div>
+                          </div>
+                          {item.reading && (
+                            <button
+                              type="button"
+                              onClick={() => speakJapanese(item.reading || item.question)}
+                              className="p-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--accent)] cursor-pointer"
+                              aria-label="Nghe phát âm"
+                            >
+                              <Volume2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </section>
+      ) : (
+        <>
       {/* Per-Grade Progress Analytics */}
       <section className="rounded-2xl border theme-surface p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
         <div className="lg:col-span-7 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display text-base font-bold text-[var(--text-primary)]">
               Tiến độ học tập · Lớp {selectedGrade}
             </h3>
-            <span className="text-xs font-mono-num font-bold text-[var(--accent)]">
-              Tổng hoàn thành: {activeProg.completionPct}%
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-mono-num font-bold text-[var(--accent)]">
+                Tổng hoàn thành: {activeProg.completionPct}%
+              </span>
+              {nextLockedGrade !== null && selectedGrade === maxUnlockedGrade && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectGrade(nextLockedGrade)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-[var(--accent-text)] text-[var(--accent)] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Award className="w-3.5 h-3.5" />
+                  Thi lên Lớp {nextLockedGrade}
+                </button>
+              )}
+            </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tabular-nums">
             <div className="p-3 rounded-xl bg-[var(--surface-muted)]">
@@ -1436,6 +2064,8 @@ export function MiddleSchoolView({
           )}
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

@@ -33,17 +33,22 @@ Supabase tự động cung cấp `SUPABASE_URL`, `SUPABASE_ANON_KEY`, và `SUPAB
 
 ## 4. Cấu hình Google OAuth & Redirect URLs (hỗ trợ GitHub Pages)
 1. **Authentication → URL Configuration**:
-   - **Site URL**: `https://thienbao1460.github.io/Japanese-Vocabulary-Master-./`
+   - **Site URL**: `https://thienbao1460.github.io/Japanese-Vocabulary-Master-./` *(bắt buộc sửa khỏi `http://localhost:3000` mặc định, nếu không link đặt lại mật khẩu trong Gmail sẽ trả về `localhost:3000`)*
    - **Redirect URLs** (thêm từng dòng):
      - `https://thienbao1460.github.io/**`
+     - `https://thienbao1460.github.io/Japanese-Vocabulary-Master-./`
      - `https://thienbao1460.github.io/Japanese-Vocabulary-Master-./**`
      - `http://localhost:3000/**`
      - (và URL preview AI Studio nếu bạn test trên preview)
-2. **Authentication → Providers → Google**:
+2. **Authentication → Emails → Templates → Reset Password** *(khuyến nghị để bấm link trên điện thoại/máy khác không lỗi)*:
+   - Đổi link trong nút đặt lại mật khẩu thành:
+     `{{ .SiteURL }}?token_hash={{ .TokenHash }}&type=recovery`
+   - Bấm **Save**.
+3. **Authentication → Providers → Google**:
    - Bật **Enable Sign in with Google**.
    - Nhập **Client ID** và **Client Secret** từ Google Cloud Console.
    - Trong Google Cloud Console → OAuth 2.0 Client → **Authorized redirect URIs**, thêm đúng callback URL Supabase hiển thị (`https://<YOUR_PROJECT_REF>.supabase.co/auth/v1/callback`).
-3. **Authentication → Providers → Email**:
+4. **Authentication → Providers → Email**:
    - Bật **Enable Email provider** và chọn yêu cầu xác nhận email (hoặc tắt tạm nếu bạn muốn học sinh đăng ký xong đăng nhập ngay không cần mở email — tuy nhiên khuyến nghị bật xác nhận email khi dùng thật).
 
 ## 5. Khai báo biến môi trường Frontend (`.env` / GitHub Actions)

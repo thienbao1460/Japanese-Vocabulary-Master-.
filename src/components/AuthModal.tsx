@@ -17,7 +17,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { AppUser } from '../types';
+import { AppUser, ThcsGrade } from '../types';
 import {
   evaluatePasswordStrength,
   getRememberMePreference,
@@ -122,9 +122,10 @@ export function AuthModal({
   const [rememberMe, setRememberMe] = useState(getRememberMePreference);
   const [showLoginPw, setShowLoginPw] = useState(false);
 
-  // Register fields (strictly 2 fields: username & password)
+  // Register fields (username, password, class grade 6–9)
   const [regUsername, setRegUsername] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [regGrade, setRegGrade] = useState<ThcsGrade | ''>('');
   const [showRegPw, setShowRegPw] = useState(false);
   const [usernameCheckState, setUsernameCheckState] = useState<'idle' | 'checking' | 'ok' | 'taken'>('idle');
   const [usernameCheckMsg, setUsernameCheckMsg] = useState('');
@@ -208,10 +209,15 @@ export function AuthModal({
       setLocalError('Mật khẩu cần ít nhất 6 ký tự.');
       return;
     }
+    if (regGrade !== 6 && regGrade !== 7 && regGrade !== 8 && regGrade !== 9) {
+      setLocalError('Vui lòng chọn lớp học (Lớp 6, 7, 8 hoặc 9).');
+      return;
+    }
 
     await onRegister({
       username: cleanUsername,
       password: regPassword,
+      grade: regGrade,
     });
   };
 
@@ -452,6 +458,7 @@ export function AuthModal({
                 </div>
                 <div className="text-[10px] text-slate-400 dark:text-slate-500 font-mono truncate mt-0.5">
                   ID: {user.uid.slice(0, 12)}… · {isAdmin ? 'Admin' : 'Học viên'}
+                  {user.grade ? ` · Lớp ${user.grade}` : ''}
                 </div>
               </div>
             </div>
@@ -681,6 +688,34 @@ export function AuthModal({
                     </button>
                   </div>
                   {renderStrengthBar(regStrength)}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Lớp học <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {([6, 7, 8, 9] as ThcsGrade[]).map((g) => {
+                      const active = regGrade === g;
+                      return (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => {
+                            setRegGrade(g);
+                            if (localError.includes('lớp học')) setLocalError('');
+                          }}
+                          className={`py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                            active
+                              ? 'border-rose-500 bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 shadow-sm'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:border-rose-300 dark:hover:border-rose-500/50'
+                          }`}
+                        >
+                          Lớp {g}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <button
