@@ -140,16 +140,6 @@ export function computeUserStats(
 
 export const ACHIEVEMENTS: AchievementDef[] = [
   {
-    id: 'first_import',
-    title: 'Bước khởi đầu',
-    description: 'Nhập bộ từ vựng đầu tiên từ file Excel hoặc thêm từ mới.',
-    requirementLabel: 'Có ít nhất 1 từ vựng',
-    category: 'vocab',
-    iconName: 'layers',
-    isUnlocked: (s) => s.totalVocab >= 1,
-    progress: (s) => ({ current: Math.min(s.totalVocab, 1), target: 1 }),
-  },
-  {
     id: 'vocab_10',
     title: 'Chạm mốc 10 từ',
     description: 'Đánh dấu đã thuộc 10 từ vựng tiếng Nhật.',
@@ -248,16 +238,6 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     iconName: 'zap',
     isUnlocked: (s) => s.xp >= 1500,
     progress: (s) => ({ current: Math.min(s.xp, 1500), target: 1500 }),
-  },
-  {
-    id: 'grammar_explorer',
-    title: 'Chinh phục ngữ pháp',
-    description: 'Đã nhập dữ liệu từ sheet Ngữ pháp để học tập.',
-    requirementLabel: 'Ít nhất 1 bảng ngữ pháp',
-    category: 'grammar',
-    iconName: 'layers',
-    isUnlocked: (s) => s.grammarSectionCount >= 1,
-    progress: (s) => ({ current: Math.min(s.grammarSectionCount, 1), target: 1 }),
   },
 ];
 
