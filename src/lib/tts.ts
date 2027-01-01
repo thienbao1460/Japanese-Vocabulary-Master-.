@@ -62,10 +62,11 @@ function getOrCreateAudioEl(): HTMLAudioElement | null {
   if (!fallbackAudioEl) {
     const el = document.createElement('audio');
     el.preload = 'auto';
-    el.setAttribute('referrerpolicy', 'no-referrer');
     el.setAttribute('aria-hidden', 'true');
     el.style.display = 'none';
-    // Attach to DOM so browsers reliably honor referrerpolicy="no-referrer"
+    // Note: HTML <audio> ignores `referrerpolicy` attribute in browsers; the global
+    // <meta name="referrer" content="no-referrer" /> in index.html is what strips
+    // the Referer header so Google Translate TTS returns 200 audio/mpeg on GitHub Pages.
     document.body?.appendChild(el);
     fallbackAudioEl = el;
   }
@@ -118,7 +119,7 @@ function buildAudioCandidates(text: string): string[] {
   if (!isGitHubPages) {
     urls.push(`/api/tts?text=${encoded}`);
   }
-  // Direct Google Translate TTS endpoints (require referrerpolicy="no-referrer")
+  // Direct Google Translate TTS endpoints (require <meta name="referrer" content="no-referrer" /> in index.html)
   urls.push(
     `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=ja&q=${encoded}`,
     `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ja&q=${encoded}`
@@ -191,6 +192,7 @@ function playMp3Audio(cleanText: string, rate: number, gen: number): void {
       audio.onerror = null;
       audio.pause();
       audio.src = candidates[idx];
+      audio.load();
       audio.volume = 1.0;
       audio.playbackRate = Math.max(0.65, Math.min(1.35, rate));
       if ('preservesPitch' in audio) {
