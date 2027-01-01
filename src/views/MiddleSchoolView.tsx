@@ -44,7 +44,12 @@ import {
   VocabItem,
 } from '../types';
 import { getDeckGrade, stripDeckGrade, THCS_GRADES } from '../lib/deckGrade';
-import { getReferenceLessonsByGrade, GradeLesson, GradeLessonWord } from '../data/gradeCurriculumData';
+import {
+  getReferenceLessonsByGrade,
+  GRADE_REFERENCE_SOURCE_BY_GRADE,
+  GradeLesson,
+  GradeLessonWord,
+} from '../data/gradeCurriculumData';
 import { speakJapanese } from '../lib/tts';
 import { GrammarWritingPanel } from '../components/GrammarWritingPanel';
 
@@ -95,6 +100,7 @@ interface UnifiedWord {
 interface UnifiedLesson {
   id: string;
   source: 'excel' | 'reference';
+  sourceLabel: string;
   lessonNumber: number;
   title: string;
   topic: string;
@@ -127,6 +133,7 @@ function chunkIntoLessons(items: VocabItem[], grade: ThcsGrade, deckTitle: strin
     lessons.push({
       id: `excel_g${grade}_${slice[0]?.deckId ?? 'd'}_l${num}`,
       source: 'excel',
+      sourceLabel: `Bộ Excel do Quản trị viên tải lên (${deckTitle})`,
       lessonNumber: num,
       title: `Bài ${num}: ${deckTitle} (${i + 1}–${i + slice.length})`,
       topic: 'Từ vựng Excel Admin',
@@ -156,6 +163,7 @@ function mapRefLessons(
   return lessons.map((l) => ({
     id: l.id,
     source: 'reference',
+    sourceLabel: GRADE_REFERENCE_SOURCE_BY_GRADE[l.grade].shortName,
     lessonNumber: l.lessonNumber,
     title: l.title,
     topic: l.topic,
@@ -1462,11 +1470,28 @@ export function MiddleSchoolView({
                 </div>
               )}
 
-              {effectiveSource === 'reference' && excelLessonsForGrade.length === 0 && (
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Chưa có file Excel nào được Admin đẩy lên cho Lớp {selectedGrade}. Đang hiển thị bộ <strong>Chương trình tham khảo (10 từ/bài)</strong> để học sinh luyện tập ngay.
-                </p>
-              )}
+              {effectiveSource === 'reference' && (() => {
+                const srcInfo = GRADE_REFERENCE_SOURCE_BY_GRADE[selectedGrade];
+                return (
+                  <div className="p-3.5 rounded-xl bg-[var(--surface-muted)]/70 border border-[var(--border-subtle)] space-y-2 text-xs leading-relaxed">
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      Nguồn chương trình tham khảo · Lớp {selectedGrade}{' '}
+                      <span className="text-[var(--accent)]">({srcInfo.level})</span>
+                    </div>
+                    <ul className="space-y-1 text-[var(--text-secondary)] list-disc pl-4">
+                      {srcInfo.parts.map((item) => (
+                        <li key={item.part}>
+                          <strong className="text-[var(--text-primary)]">{item.part}:</strong>{' '}
+                          {item.source}
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[11px] text-[var(--text-secondary)] italic">
+                      {srcInfo.disclaimer}
+                    </p>
+                  </div>
+                );
+              })()}
 
               {/* Lesson Selector Pills */}
               {activeLessonList.length > 0 && (
@@ -1512,7 +1537,8 @@ export function MiddleSchoolView({
                         {activeLesson.title}
                       </h4>
                       <p className="text-xs text-[var(--text-secondary)]">
-                        {activeLesson.topic} · {activeLesson.words.length} từ vựng
+                        {activeLesson.topic} · {activeLesson.words.length} từ vựng · Nguồn:{' '}
+                        <span className="font-medium text-[var(--text-primary)]">{activeLesson.sourceLabel}</span>
                       </p>
                     </div>
                     <button

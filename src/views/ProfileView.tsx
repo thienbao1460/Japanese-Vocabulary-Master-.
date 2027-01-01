@@ -2,7 +2,6 @@ import { useRef, useState } from 'react';
 import {
   Camera,
   Cloud,
-  Download,
   FileSpreadsheet,
   Image as ImageIcon,
   Music,
@@ -42,7 +41,6 @@ interface ProfileViewProps {
   onOpenAuth: () => void;
   onOpenImport: () => void;
   onDeleteDeck: (deckId: string) => Promise<void>;
-  onExportBackup: () => void;
   onResetLocal: () => void;
 }
 
@@ -78,7 +76,6 @@ export function ProfileView({
   onOpenAuth,
   onOpenImport,
   onDeleteDeck,
-  onExportBackup,
   onResetLocal,
 }: ProfileViewProps) {
   const [nameDraft, setNameDraft] = useState(profile.displayName);
@@ -635,14 +632,6 @@ export function ProfileView({
                 Nhập thêm Excel
               </button>
             )}
-            <button
-              type="button"
-              onClick={onExportBackup}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Sao lưu JSON
-            </button>
           </div>
         </div>
 

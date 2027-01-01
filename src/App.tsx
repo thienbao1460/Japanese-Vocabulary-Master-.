@@ -1978,19 +1978,6 @@ function MainApp() {
     }
   };
 
-  const handleExportBackup = () => {
-    const blob = new Blob(
-      [JSON.stringify({ profile, decks, vocab, grammar, quizzes, activities, platformState }, null, 2)],
-      { type: 'application/json' }
-    );
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `nihongo_master_backup_${getDateKey()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const handleResetLocal = () => {
     clearPersonalLocalData();
     void deleteWallpaperBlob();
@@ -2663,7 +2650,6 @@ function MainApp() {
           onOpenAuth={() => setAuthOpen(true)}
           onOpenImport={handleOpenImport}
           onDeleteDeck={handleDeleteDeck}
-          onExportBackup={handleExportBackup}
           onResetLocal={handleResetLocal}
         />
       )}

@@ -20,6 +20,85 @@ export interface GradeLesson {
   words: GradeLessonWord[]; // Exactly 10 words per lesson
 }
 
+export interface GradeReferenceSourcePart {
+  part: string;
+  source: string;
+}
+
+export interface GradeReferenceSourceInfo {
+  shortName: string;
+  level: string;
+  parts: GradeReferenceSourcePart[];
+  disclaimer: string;
+}
+
+export const GRADE_REFERENCE_SOURCE_BY_GRADE: Record<ThcsGrade, GradeReferenceSourceInfo> = {
+  6: {
+    shortName: 'Biên soạn nội bộ (tương đương JLPT N5 nhập môn)',
+    level: 'Nhập môn / JLPT N5',
+    parts: [
+      {
+        part: 'Bài 1 · Chào hỏi hằng ngày (あいさつ)',
+        source: 'Tự biên soạn theo chủ đề giao tiếp cơ bản hằng ngày (cấp độ nhập môn / tương đương JLPT N5).',
+      },
+      {
+        part: 'Bài 2 · Trường học & Đồ dùng (がっこう)',
+        source: 'Tự biên soạn theo chủ đề học đường cơ bản (cấp độ nhập môn / tương đương JLPT N5).',
+      },
+    ],
+    disclaimer:
+      'Lưu ý: Các bài trên là từ vựng tham khảo được biên soạn trực tiếp trong ứng dụng, không trích xuất nguyên văn từ sách giáo khoa của Bộ GD&ĐT.',
+  },
+  7: {
+    shortName: 'Biên soạn nội bộ (tương đương JLPT N5 cơ bản)',
+    level: 'Sơ cấp / JLPT N5',
+    parts: [
+      {
+        part: 'Bài 1 · Gia đình & Người thân (かぞく)',
+        source: 'Tự biên soạn theo chủ đề gia đình cơ bản (cấp độ sơ cấp / tương đương JLPT N5).',
+      },
+      {
+        part: 'Bài 2 · Ăn uống & Sinh hoạt (たべもの)',
+        source: 'Tự biên soạn theo chủ đề ẩm thực & sinh hoạt hằng ngày (cấp độ sơ cấp / tương đương JLPT N5).',
+      },
+    ],
+    disclaimer:
+      'Lưu ý: Các bài trên là từ vựng tham khảo được biên soạn trực tiếp trong ứng dụng, không trích xuất nguyên văn từ sách giáo khoa của Bộ GD&ĐT.',
+  },
+  8: {
+    shortName: 'Biên soạn nội bộ (tương đương JLPT N5 mở rộng)',
+    level: 'Sơ cấp / JLPT N5',
+    parts: [
+      {
+        part: 'Bài 1 · Sở thích & Thời gian rảnh (しゅみ)',
+        source: 'Tự biên soạn theo chủ đề sở thích & sinh hoạt ngoại khóa (cấp độ sơ cấp / tương đương JLPT N5).',
+      },
+      {
+        part: 'Bài 2 · Thời tiết & Mùa trong năm (きせつ)',
+        source: 'Tự biên soạn theo chủ đề thiên nhiên, thời tiết & 4 mùa (cấp độ sơ cấp / tương đương JLPT N5).',
+      },
+    ],
+    disclaimer:
+      'Lưu ý: Các bài trên là từ vựng tham khảo được biên soạn trực tiếp trong ứng dụng, không trích xuất nguyên văn từ sách giáo khoa của Bộ GD&ĐT.',
+  },
+  9: {
+    shortName: 'Biên soạn nội bộ (tương đương JLPT N5–N4)',
+    level: 'JLPT N5–N4',
+    parts: [
+      {
+        part: 'Bài 1 · Mục tiêu & Tương lai (しょうらい)',
+        source: 'Tự biên soạn theo chủ đề định hướng nghề nghiệp & học tập (cấp độ sơ cấp nâng cao / tương đương JLPT N5–N4).',
+      },
+      {
+        part: 'Bài 2 · Xã hội & Môi trường (かんきょう)',
+        source: 'Tự biên soạn theo chủ đề đời sống xã hội & môi trường (cấp độ sơ cấp nâng cao / tương đương JLPT N5–N4).',
+      },
+    ],
+    disclaimer:
+      'Lưu ý: Các bài trên là từ vựng tham khảo được biên soạn trực tiếp trong ứng dụng, không trích xuất nguyên văn từ sách giáo khoa của Bộ GD&ĐT.',
+  },
+};
+
 export const GRADE_REFERENCE_LESSONS: GradeLesson[] = [
   // ================= LỚP 6 =================
   {
